@@ -1,0 +1,25 @@
+name = "figure8"
+description = "Liegende Acht (600 x 200 m) in 120 m AGL, Kamera starr 35 Grad nach vorne unten"
+speed_mps = 12.0
+heading = "track"
+
+[origin]
+lat = 52.4736
+lon = 13.4010
+ground_altitude_msl = 50.0
+
+[path]
+type = "figure8"
+altitude_agl = 120.0
+center = { north = 0.0, east = 0.0 }
+width = 600.0
+height = 200.0
+rotation_deg = 20.0
+
+[gimbal]
+mode = "fixed"
+azimuth_deg = 0.0
+elevation_deg = -35.0
+
+[lens]
+hfov_deg = 50.0

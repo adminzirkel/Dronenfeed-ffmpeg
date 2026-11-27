@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dronesim"
+version = "0.1.0"
+description = "Simulierter Drohnen-Videofeed in Endlosschleife mit MISB ST 0601 KLV-Metadaten (Position, Kamerablickwinkel, Sichtkegel) als MPEG-TS über FFmpeg"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = [
+    "numpy>=1.24",
+    "Pillow>=10.1",
+    "tomli>=2.0; python_version < '3.11'",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+
+[project.scripts]
+dronesim = "dronesim.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+dronesim = ["scenarios/*.toml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["ffmpeg: Tests, die ein installiertes ffmpeg/ffprobe benötigen"]

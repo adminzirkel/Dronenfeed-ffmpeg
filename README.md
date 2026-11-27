@@ -1,1 +1,305 @@
-# Dronenfeed-ffmpeg
+# Dronenfeed-ffmpeg (`dronesim`)
+
+Simulierter **Drohnen-Videofeed in Endlosschleife** mit eingebetteten Metadaten zu **Position,
+Fluglage, Kamerablickwinkel und Sichtkegel**. Der Feed wird als standardkonformer
+**MPEG-TS-Stream (H.264 + KLV nach MISB ST 0601 / ST 1402)** ausgegeben und lässt sich überall
+dort einbinden, wo FFmpeg einen Stream öffnen kann (`ffmpeg -i udp://…`, `ffplay`, OpenCV,
+GStreamer, eigene Software).
+
+- Video: synthetische Luftbildansicht (Felder, Wald, Wasser, Straßen, Ortschaft, Zielmarke,
+  100-m-Raster), die mit **demselben Kameramodell** gerendert wird wie die Metadaten. Was die KLV
+  als Bildmitte oder Bildecke meldet, ist im Bild genau dort zu sehen.
+- Metadaten pro Frame: Sensorposition (WGS84), Höhe, Heading/Pitch/Roll, relative
+  Gimbal-Winkel, horizontaler und vertikaler Bildwinkel, Bildmittelpunkt am Boden, Schrägentfernung
+  und die **vier Eckpunkte des Sichtkegels am Boden**.
+- **Framegenau:** Jedes KLV-Paket trägt exakt den PTS seines Videoframes (synchrones KLV nach
+  ST 1402).
+- **Nahtlose Schleife:** Flugbahn, Gimbal-Schwenk und Zoom sind periodisch, und die Schleife hat
+  eine ganze Zahl von Frames. Zeitstempel laufen weiter.
+- Zusätzlich optional: JSON-Telemetrie per UDP oder als Datei (mit expliziten
+  Sichtkegel-Strahlen und GeoJSON-Polygon) sowie rohe KLV-Pakete per UDP.
+- Ausgabe nach UDP (Unicast/Multicast), Datei, stdout und über FFmpeg nach SRT, TCP, RIST usw.
+
+![Beispielbild: Szenario orbit mit HUD und Minikarte (Sichtkegel in Cyan)](docs/beispiel_orbit.jpg)
+
+## Schnellstart
+
+Voraussetzungen: Python ≥ 3.10 und `ffmpeg` im `PATH` (z. B. `sudo apt install ffmpeg` oder
+`brew install ffmpeg`).
+
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -e ".[dev]"
+pytest -q
+
+# Feed starten (Standard: Szenario "orbit", udp://127.0.0.1:5000, 1280x720 @ 25 fps, endlos)
+dronesim stream
+
+# In einem zweiten Terminal ansehen
+ffplay -fflags nobuffer -flags low_delay udp://127.0.0.1:5000
+
+# Metadaten live mitlesen
+dronesim decode udp://127.0.0.1:5000 --compact
+```
+
+Beenden mit `Strg+C`. FFmpeg wird dabei sauber abgeschlossen.
+
+## Funktionsweise
+
+```
+ Simulator ──► Renderer ──rgb24──► ffmpeg (libx264, MPEG-TS) ──TS──► KLV-Injector ──TS+KLV──► Ausgaben
+  (Flugbahn,     (Bodenansicht,                                       (fügt pro Frame          UDP / Datei /
+   Gimbal,        HUD, Minikarte)                                      ST-0601-KLV mit          stdout / SRT …
+   Sichtkegel) ──────────────────────── KLV (ST 0601) ───────────────► gleichem PTS ein)
+```
+
+FFmpeg übernimmt die H.264-Kodierung und das MPEG-TS-Muxing des Videos. Die KLV-Pakete werden
+danach direkt in den Transportstream eingefügt: als eigener Metadaten-Stream in der PMT
+(`stream_type 0x15`, Metadata-Descriptor `KLVA`) und mit jeweils dem PTS des zugehörigen
+Videoframes. Warum nicht FFmpeg selbst? Siehe [FFmpeg und KLV](#ffmpeg-und-klv).
+
+## Einbindung in andere Software über FFmpeg
+
+Der Stream ist ein normaler MPEG-TS mit zwei Streams:
+
+```
+$ ffprobe udp://127.0.0.1:5000
+  Program 1
+    Stream #0:0[0x100]: Video: h264 (High) ([27][0][0][0] / 0x001B), yuv420p, 1280x720, 25 fps
+    Stream #0:1[0x101]: Data: klv (KLVA / 0x41564C4B)
+```
+
+| Zweck | Befehl |
+|---|---|
+| Ansehen | `ffplay -fflags nobuffer -flags low_delay udp://127.0.0.1:5000` |
+| Video als Rohbilder in eigene Software | `ffmpeg -i udp://127.0.0.1:5000 -map 0:v -f rawvideo -pix_fmt bgr24 pipe:1` |
+| KLV-Metadaten als Bytestrom | `ffmpeg -i udp://127.0.0.1:5000 -map 0:d -c copy -f data pipe:1` |
+| KLV mit PTS anzeigen | `ffprobe -show_packets -show_data -select_streams d udp://127.0.0.1:5000` |
+| Schneller Start beim Empfänger | `ffmpeg -analyzeduration 1M -fflags nobuffer -i udp://127.0.0.1:5000 …` |
+| Aufzeichnen (Bytes 1:1) | `ffmpeg -f data -i udp://127.0.0.1:5000 -map 0 -c copy -f data aufnahme.ts` |
+| OpenCV | `cv2.VideoCapture("udp://127.0.0.1:5000", cv2.CAP_FFMPEG)` |
+
+Weitere Ausgabeziele (`-o` ist mehrfach möglich, alle Ziele bekommen denselben Stream):
+
+```bash
+dronesim stream -o udp://239.1.1.1:5000?ttl=4               # Multicast
+dronesim stream -o "srt://0.0.0.0:9000?mode=listener"       # SRT (über FFmpeg, ohne Remux)
+dronesim stream -o tcp://127.0.0.1:7000?listen=1            # jede andere FFmpeg-URL
+dronesim stream -o - | ffmpeg -i pipe:0 …                   # stdout -> eigene FFmpeg-Pipeline
+dronesim stream -o feed.ts --loops 1                        # eine nahtlose Schleife als Datei
+dronesim stream -o udp://127.0.0.1:5000 -o mitschnitt.ts    # gleichzeitig senden und mitschneiden
+```
+
+Bei Listener-Zielen (`tcp://…?listen=1`, `srt://…?mode=listener`) startet der Feed, sobald sich der
+erste Empfänger verbindet. Die Zeitstempel richten sich danach wieder nach der aktuellen Uhrzeit.
+
+### Telemetrie ohne Videodekodierung
+
+Für Software, die nur die Geometrie braucht (Karte, Lagebild):
+
+```bash
+dronesim stream --telemetry-udp 127.0.0.1:6000          # 1 JSON-Dokument pro Frame und UDP-Paket
+dronesim stream --telemetry-file telemetrie.jsonl       # JSON Lines
+dronesim stream --klv-udp 127.0.0.1:6001                # rohe ST-0601-Pakete pro Frame
+```
+
+Gekürzter Ausschnitt eines JSON-Dokuments:
+
+```json
+{
+  "type": "dronesim.telemetry", "schema": 1, "frame": 100, "loop": 0, "loop_frame": 100,
+  "frames_per_loop": 2356, "timestamp": "2026-11-27T10:00:04.000000Z",
+  "platform": {"latitude": 52.47229969, "longitude": 13.40041828, "altitude_msl_m": 150.002,
+               "altitude_agl_m": 100.0, "heading_deg": 285.2801, "pitch_deg": -4.6639, "roll_deg": 3.8768,
+               "ground_speed_mps": 10.0, "velocity_ned_mps": [2.635, -9.647, 0.0]},
+  "sensor":   {"azimuth_deg": 15.2801, "elevation_deg": -33.6901, "roll_deg": 0.0,
+               "relative_azimuth_deg": 87.0239, "relative_elevation_deg": -29.6924, "relative_roll_deg": 5.3584,
+               "hfov_deg": 54.4697, "vfov_deg": 32.2934, "focal_length_px": 1243.444,
+               "image_width": 1280, "image_height": 720},
+  "frustum":  {"apex": {"latitude": 52.47229969, "longitude": 13.40041828, "altitude_msl_m": 150.002},
+               "boresight_ned": [0.802636, 0.219277, 0.5547],
+               "corner_order": ["top_left", "top_right", "bottom_right", "bottom_left"],
+               "corner_rays_ned": [[0.941316, -0.202268, 0.270208], "…3 weitere…"],
+               "rotation_camera_to_ned": "3x3-Matrix"},
+  "footprint": {"frame_center": {"latitude": 52.4736, "longitude": 13.401, "altitude_msl_m": 50.0},
+                "slant_range_m": 180.278, "target_width_m": 185.6, "corners": ["…4 Eckpunkte…"],
+                "polygon_geojson": {"type": "Polygon", "coordinates": [[[13.39931656, 52.47543028], "…"]]}}
+}
+```
+
+### Python-API
+
+```python
+from dronesim.decode import iter_klv_records, iter_ts_chunks
+
+for rec in iter_klv_records(iter_ts_chunks("udp://127.0.0.1:5000")):
+    v = rec.values  # dict mit ST-0601-Werten in physikalischen Einheiten
+    print(rec.pts, v["sensor_latitude"], v["sensor_longitude"], v["sensor_horizontal_fov"])
+```
+
+## Metadaten (MISB ST 0601, UAS Datalink LS Version 17)
+
+| Tag | Name | Inhalt |
+|---:|---|---|
+| 2 | Precision Time Stamp | Aufnahmezeit des Frames (µs seit 1970, UTC) |
+| 3 | Mission ID | `DRONESIM` (änderbar, `--mission-id`) |
+| 5, 6, 7 / 90, 91 | Platform Heading / Pitch / Roll | Fluglage der Drohne (90/91 = volle Wertebereiche) |
+| 10, 11, 12 | Platform Designation, Image Source Sensor, Coordinate System | `DroneSim Quad`, `EO`, `Geodetic WGS84` |
+| 13, 14, 15 | Sensor Latitude / Longitude / True Altitude | Kameraposition (Spitze des Sichtkegels), Höhe MSL |
+| 16, 17 | Sensor Horizontal / Vertical FOV | Öffnungswinkel des Sichtkegels |
+| 18, 19, 20 | Sensor Relative Azimuth / Elevation / Roll | Gimbal relativ zum Rumpf |
+| 21, 22 | Slant Range, Target Width | Entfernung zur Bildmitte, Bildbreite am Boden |
+| 23, 24, 25 | Frame Center Lat / Lon / Elevation | Schnittpunkt der Blickachse mit dem Boden |
+| 82 – 89 | Corner Lat/Lon Point 1–4 (Full) | Bodenpunkte der Bildecken: oben links, oben rechts, unten rechts, unten links |
+| 56 | Platform Ground Speed | Geschwindigkeit über Grund (m/s) |
+| 65 | UAS Datalink LS Version | 17 |
+| 1 | Checksum | 16-Bit-Prüfsumme nach ST 0601 |
+
+**Sichtkegel rekonstruieren:** Die Blickrichtung ergibt sich wie in ST 0601 aus
+`R = Rz(heading)·Ry(pitch)·Rx(roll) · Rz(az)·Ry(el)·Rx(roll_sensor)` (NED-System, Kamera-x =
+Blickachse, y = Bild rechts, z = Bild unten). Zusammen mit HFOV/VFOV und der Sensorposition ist
+der Sichtkegel vollständig beschrieben. Die Bodenpunkte (Tags 23–25, 82–89) sind bereits mitgeliefert,
+falls die Software nicht selbst rechnen will. Wenn eine Bildecke über dem Horizont liegt, entfallen die
+Eckpunkte. Liegt die Blickachse darüber, entfallen auch Bildmitte und Entfernung.
+
+## Szenarien
+
+```
+$ dronesim scenarios
+figure8      129.0 s    1548 m  Liegende Acht (600 x 200 m) in 120 m AGL, Kamera starr 35 Grad nach vorne unten
+orbit         94.2 s     942 m  Kreisflug (r=150 m, 100 m AGL) um einen Zielpunkt, Kamera verfolgt den Zielpunkt, langsamer Zoom
+patrol       179.3 s    2690 m  Rundflug über Wegpunkte (150 m AGL), Kamera schwenkt +/-60 Grad seitlich (Überwachungs-Scan)
+survey       400.4 s    3203 m  Mäander-Vermessungsflug (80 m AGL) mit senkrecht nach unten blickender Kamera (Nadir)
+```
+
+Alle Presets liegen als TOML in `src/dronesim/scenarios/` und eignen sich als Vorlage. Eigenes
+Szenario (Punkte wahlweise in Metern relativ zum Bezugspunkt oder als lat/lon):
+
+```toml
+name = "werksgelaende"
+description = "Patrouille über dem Werksgelände"
+speed_mps = 12.0
+heading = "track"                 # track | poi | Winkel in Grad
+
+[origin]                          # Bezugspunkt = Koordinatenursprung, Boden = diese Höhe
+lat = 48.1370
+lon = 11.5750
+ground_altitude_msl = 520.0
+
+[path]
+type = "waypoints"                # orbit | figure8 | waypoints
+altitude_agl = 90.0
+waypoints = [
+  { lat = 48.1380, lon = 11.5750 },
+  { lat = 48.1380, lon = 11.5780, altitude_agl = 110.0 },
+  { north = -50.0, east = 250.0 },
+]
+
+[gimbal]
+mode = "poi"                      # poi = Zielverfolgung | fixed = fester Winkel (+ optionaler Schwenk)
+poi = { lat = 48.1375, lon = 11.5765 }
+# mode = "fixed"; azimuth_deg = 0.0; elevation_deg = -30.0; pan_amplitude_deg = 45.0; pan_cycles = 3
+
+[lens]
+hfov_deg = 45.0
+zoom_min_hfov_deg = 20.0          # optional: periodischer Zoom (zoom_cycles pro Schleife)
+zoom_max_hfov_deg = 60.0
+
+[metadata]
+mission_id = "WERK-01"
+```
+
+```bash
+dronesim stream -s werksgelaende.toml
+dronesim stream -s orbit --lat 50.11 --lon 8.68 --ground-alt 110 --altitude 80 --speed 8 --hfov 30
+dronesim snapshot -s patrol --time 42 -o bild.png --json      # Einzelbild + Telemetrie prüfen
+```
+
+## Wichtige Optionen von `dronesim stream`
+
+| Option | Bedeutung |
+|---|---|
+| `-s, --scenario` | Preset-Name oder TOML-Datei |
+| `-o, --output` | Ziel (mehrfach): `udp://…`, Datei, `-`, `srt://…` … |
+| `--width/--height/--fps` | Bildformat (Standard 1280x720 @ 25; auch `30000/1001`) |
+| `--duration / --loops / --frames` | Laufzeit begrenzen (Standard: endlos) |
+| `--realtime / --no-realtime` | Echtzeit (Standard bei Netzwerk/stdout) oder so schnell wie möglich (reine Datei) |
+| `--klv-mode sync\|async` | KLV-Transport, Standard `sync` (siehe unten) |
+| `--telemetry-udp`, `--telemetry-file`, `--klv-udp` | zusätzliche Telemetriekanäle |
+| `--bitrate`, `--vcodec`, `--preset`, `--gop` | Encoder-Einstellungen (Standard 4M, libx264, veryfast, 1 s) |
+| `--ffmpeg-arg` | zusätzliche FFmpeg-Ausgabeoptionen, z. B. `--ffmpeg-arg=-pcr_period --ffmpeg-arg=20` |
+| `--start-time` | fester Startzeitpunkt (ISO 8601) für reproduzierbare Streams |
+| `--no-hud`, `--no-minimap`, `--no-grid` | Bildelemente abschalten |
+
+Leistung: Rendern 720p ≈ 15–25 ms pro Frame mit 4 Threads (Messung im Entwicklungscontainer).
+Ist die CPU zu langsam, wird im Echtzeitbetrieb das letzte Bild wiederholt. Metadaten und
+Zeitstempel bleiben dabei exakt, und eine Statusmeldung weist darauf hin.
+
+## FFmpeg und KLV
+
+Untersucht mit dem FFmpeg-Quellcode (5.1, 6.1, 7.x) und praktisch mit FFmpeg 6.1:
+
+| | liest asynchrones KLV (0x06 / 0xBD) | liest synchrones KLV (0x15 / 0xFC + AU-Header) | schreibt KLV beim Remux |
+|---|---|---|---|
+| FFmpeg 5.1 | ✅ | ✅ | ohne AU-Header |
+| FFmpeg 6.x (z. B. Ubuntu 24.04) | ❌ entfernt 5 Byte des Schlüssels | ✅ | ohne AU-Header |
+| FFmpeg 7.x | ✅ | ✅ | ohne AU-Header |
+
+Daraus folgt:
+
+- `dronesim` sendet standardmäßig **synchrones KLV**. Das lesen alle aktuellen FFmpeg-Versionen
+  korrekt und mit framegenauem PTS. `--klv-mode async` gibt es für Gegenstellen, die nur
+  asynchrones KLV verstehen. FFmpeg 6.x liest diesen Modus aber fehlerhaft.
+- FFmpeg kann synchrones KLV nicht selbst erzeugen. Deshalb fügt `dronesim` die Pakete
+  nach dem Encoder in den Transportstream ein.
+- **Aufzeichnen beim Empfänger:** Ein Remux mit `ffmpeg -i udp://… -c copy -f mpegts out.ts`
+  schreibt KLV ohne AU-Header. FFmpeg 6.x liest solche Dateien danach fehlerhaft (5.1/7.x und
+  `dronesim decode` dagegen korrekt). Wer mit 6.x weiterarbeitet, zeichnet die Bytes 1:1 auf:
+  `ffmpeg -f data -i udp://… -map 0 -c copy -f data out.ts`. Alternativ gibt `dronesim` selbst
+  zusätzlich eine Datei aus (`-o out.ts`).
+
+## Modell und Konventionen
+
+- Koordinaten: lokales NED-System (Nord, Ost, Unten) am Bezugspunkt, exakte WGS84-Umrechnung.
+  Der Boden ist eine Ebene in Höhe `ground_altitude_msl`, die Erdkrümmung wird für die
+  Bodenschnitte vernachlässigt (< 8 cm Fehler auf 1 km). Höhen werden als MSL ausgegeben, eine
+  Geoid-Undulation wird nicht modelliert.
+- Winkel nach ST 0601: Heading im Uhrzeigersinn ab Nord, Pitch positiv = Nase hoch, Roll positiv
+  = rechte Fläche unten, Elevation negativ = nach unten.
+- Fluglage eines Multicopters aus Bahnbeschleunigung, Luftwiderstand und Schwerkraft: in Kurven
+  geneigt, bei Vorwärtsflug Nase leicht unten.
+- Gimbal stabilisiert (Kamera-Roll in Weltkoordinaten = 0). Die relativen Gimbal-Winkel gleichen
+  die Fluglage aus.
+
+## Tests
+
+```bash
+pytest -q
+```
+
+Die Suite prüft unter anderem die Kodierung gegen Beispielwerte aus ST 0601, CRC/PTS/PMT im
+Transportstream, die Konsistenz von KLV und Sichtkegel (Rekonstruktion wie beim Empfänger),
+dass die Bildmitte tatsächlich das gemeldete Ziel zeigt, und End-to-End mit echtem FFmpeg: ffprobe-
+Erkennung, KLV-Extraktion, PTS-Gleichheit von KLV und Video, Live-UDP mit FFmpeg als Empfänger,
+stdout-Pipe. Tests, die FFmpeg brauchen, werden ohne FFmpeg übersprungen.
+
+## Projektstruktur
+
+```
+src/dronesim/
+  cli.py         Kommandozeile (stream, decode, snapshot, scenarios)
+  scenario.py    Szenario-Datenmodell, TOML-Laden, Presets (scenarios/*.toml)
+  trajectory.py  geschlossene Flugbahnen: Kreis, Acht, Wegpunkte (Catmull-Rom, konstante Geschwindigkeit)
+  sim.py         Zustand pro Frame: Position, Fluglage, Gimbal, Sichtkegel, Footprint, ST-0601/JSON-Export
+  geo.py         WGS84 <-> lokales NED
+  attitude.py    Rotationen (Luftfahrtkonvention)
+  camera.py      Lochkamera, Eckstrahlen, Bodenschnitt
+  render.py      Bodentextur (Mipmaps), Raycasting-Renderer, HUD, Minikarte
+  klv.py         MISB ST 0601 Encoder/Decoder
+  mpegts.py      KLV-Injector (ST 1402) und TS-Demuxer
+  encoder.py     FFmpeg-Prozess und Datenfluss
+  outputs.py     UDP/Datei/stdout/FFmpeg-Ausgaben, Telemetrie-Senken
+  feed.py        Echtzeit-Schleife
+  decode.py      KLV aus Datei/UDP/beliebiger FFmpeg-Eingabe lesen
+tests/           pytest-Suite
+```

@@ -1,0 +1,31 @@
+name = "patrol"
+description = "Rundflug über Wegpunkte (150 m AGL), Kamera schwenkt +/-60 Grad seitlich (Überwachungs-Scan)"
+speed_mps = 15.0
+heading = "track"
+
+[origin]
+lat = 52.4736
+lon = 13.4010
+ground_altitude_msl = 50.0
+
+[path]
+type = "waypoints"
+altitude_agl = 150.0
+waypoints = [
+  { north = 300.0, east = -350.0 },
+  { north = 320.0, east = 350.0 },
+  { north = -50.0, east = 420.0 },
+  { north = -320.0, east = 300.0 },
+  { north = -300.0, east = -300.0, altitude_agl = 130.0 },
+  { north = 0.0, east = -420.0 },
+]
+
+[gimbal]
+mode = "fixed"
+azimuth_deg = 0.0
+elevation_deg = -25.0
+pan_amplitude_deg = 60.0
+pan_cycles = 4
+
+[lens]
+hfov_deg = 40.0

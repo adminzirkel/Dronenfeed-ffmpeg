@@ -1,0 +1,26 @@
+name = "orbit"
+description = "Kreisflug (r=150 m, 100 m AGL) um einen Zielpunkt, Kamera verfolgt den Zielpunkt, langsamer Zoom"
+speed_mps = 10.0
+heading = "track"
+
+[origin]
+lat = 52.4736
+lon = 13.4010
+ground_altitude_msl = 50.0
+
+[path]
+type = "orbit"
+altitude_agl = 100.0
+radius = 150.0
+center = { north = 0.0, east = 0.0 }
+clockwise = true
+
+[gimbal]
+mode = "poi"
+poi = { north = 0.0, east = 0.0, altitude_agl = 0.0 }
+
+[lens]
+hfov_deg = 45.0
+zoom_min_hfov_deg = 25.0
+zoom_max_hfov_deg = 55.0
+zoom_cycles = 1
