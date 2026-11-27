@@ -190,3 +190,22 @@ def test_ffmpeg_rtsp_client_receives_video_and_klv(tmp_path, transport):
     assert len(packets) == 20
     for p in packets:
         decode_uas_local_set(p)
+
+
+def test_default_port_554_and_bind_hints():
+    import errno
+
+    srv = RtspServer("0.0.0.0", 554, "/drone")
+    assert srv.url() == "rtsp://127.0.0.1/drone"
+    assert srv.url("192.168.1.20") == "rtsp://192.168.1.20/drone"
+    assert RtspServer("0.0.0.0", 8554, "/x").url() == "rtsp://127.0.0.1:8554/x"
+    hint = srv._bind_error_hint(OSError(errno.EACCES, "Permission denied"))
+    assert "setcap" in hint and "ip_unprivileged_port_start=554" in hint
+    assert "belegt" in srv._bind_error_hint(OSError(errno.EADDRINUSE, "Address already in use"))
+
+
+def test_rtsp_url_without_port_means_554(monkeypatch):
+    started = {}
+    monkeypatch.setattr(RtspServer, "start", lambda self: started.setdefault("port", self.port))
+    out = open_output("rtsp://0.0.0.0/drone")
+    assert started["port"] == 554 and out.name == "rtsp://127.0.0.1/drone"

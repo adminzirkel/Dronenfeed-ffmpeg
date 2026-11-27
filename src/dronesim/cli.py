@@ -266,8 +266,8 @@ def build_parser() -> argparse.ArgumentParser:
     _render_args(p)
     g = p.add_argument_group("Ausgabe")
     g.add_argument("-o", "--output", action="append",
-                   help="Ziel, mehrfach möglich: udp://HOST:PORT[?ttl=N], rtsp://0.0.0.0:8554/drone "
-                        "(eingebauter RTSP-Server), Dateipfad.ts, '-' (stdout) oder jede andere FFmpeg-URL "
+                   help="Ziel, mehrfach möglich: rtsp://0.0.0.0:554/drone (eingebauter RTSP-Server, "
+                        "Standardport 554), udp://HOST:PORT[?ttl=N], Dateipfad.ts, '-' (stdout) oder jede andere FFmpeg-URL "
                         f"(srt://, tcp://, rist://). Standard: {DEFAULT_OUTPUT}")
     lim = g.add_mutually_exclusive_group()
     lim.add_argument("--duration", type=float, help="Laufzeit in Sekunden")

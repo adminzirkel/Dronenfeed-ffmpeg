@@ -225,11 +225,11 @@ def open_output(spec: str, ffmpeg: str = "ffmpeg", loglevel: str = "warning") ->
             localaddr=q.get("localaddr"),
         )
     if url.scheme == "rtsp":
-        return RtspOutput(url.hostname or "0.0.0.0", url.port or 8554, url.path or "/drone")
+        return RtspOutput(url.hostname or "0.0.0.0", 554 if url.port is None else url.port, url.path or "/drone")
     if url.scheme in ("rtmp", "rtmps", "rtsps"):
         raise ValueError(
             f"{url.scheme}:// wird nicht unterstützt: RTMP (FLV) kann keine KLV-Metadaten transportieren. "
-            "Verwende den eingebauten RTSP-Server (rtsp://0.0.0.0:8554/drone), udp:// oder srt://."
+            "Verwende den eingebauten RTSP-Server (rtsp://0.0.0.0:554/drone), udp:// oder srt://."
         )
     return FFmpegPassthroughOutput(spec, ffmpeg, loglevel)
 

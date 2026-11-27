@@ -18,7 +18,7 @@ GStreamer, eigene Software).
   eine ganze Zahl von Frames. Zeitstempel laufen weiter.
 - Zusätzlich optional: JSON-Telemetrie per UDP oder als Datei (mit expliziten
   Sichtkegel-Strahlen und GeoJSON-Polygon) sowie rohe KLV-Pakete per UDP.
-- **Eingebauter RTSP-Server** (`rtsp://…:8554/drone`): Video und Metadaten zusammen, für mehrere
+- **Eingebauter RTSP-Server** (`rtsp://…:554/drone`): Video und Metadaten zusammen, für mehrere
   Clients gleichzeitig, per TCP oder UDP. Ein externer RTSP-Server ist nicht nötig.
 - Weitere Ausgaben: UDP (Unicast/Multicast), Datei, stdout und über FFmpeg nach SRT, TCP, RIST usw.
 
@@ -27,7 +27,8 @@ GStreamer, eigene Software).
 ## Schnellstart
 
 Voraussetzungen: Python ≥ 3.10 und `ffmpeg` im `PATH` (z. B. `sudo apt install ffmpeg` oder
-`brew install ffmpeg`).
+`brew install ffmpeg`). FFmpeg dient nur als H.264-Encoder (siehe
+[Wird FFmpeg benötigt?](#wird-ffmpeg-benötigt)).
 
 ```bash
 python -m venv .venv && source .venv/bin/activate
@@ -47,9 +48,9 @@ dronesim decode udp://127.0.0.1:5000 --compact
 Oder als RTSP-Stream:
 
 ```bash
-dronesim stream -o rtsp://0.0.0.0:8554/drone
-ffplay -rtsp_transport tcp rtsp://127.0.0.1:8554/drone
-dronesim decode rtsp://127.0.0.1:8554/drone --compact
+dronesim stream -o rtsp://0.0.0.0:554/drone
+ffplay -rtsp_transport tcp rtsp://127.0.0.1/drone
+dronesim decode rtsp://127.0.0.1/drone --compact
 ```
 
 Beenden mit `Strg+C`. FFmpeg wird dabei sauber abgeschlossen.
@@ -71,30 +72,49 @@ Videoframes. Warum nicht FFmpeg selbst? Siehe [FFmpeg und KLV](#ffmpeg-und-klv).
 ## RTSP
 
 ```bash
-dronesim stream -o rtsp://0.0.0.0:8554/drone
-# [dronesim] RTSP-Server läuft: rtsp://127.0.0.1:8554/drone  (im Netzwerk: rtsp://192.168.1.20:8554/drone)
+dronesim stream -o rtsp://0.0.0.0:554/drone
+# [dronesim] RTSP-Server läuft: rtsp://127.0.0.1/drone  (im Netzwerk: rtsp://192.168.1.20/drone)
 ```
 
 `-o rtsp://ADRESSE:PORT/PFAD` startet einen **eingebauten RTSP-Server**. Die Adresse ist die, auf
-der dronesim lauscht: `0.0.0.0` für alle Netzwerkschnittstellen, `127.0.0.1` nur für den eigenen
-Rechner. Clients öffnen die angezeigte URL:
+der dronesim lauscht: `0.0.0.0` für alle Netzwerkschnittstellen (der Feed ist dann über die IP des
+Rechners erreichbar), `127.0.0.1` nur für den eigenen Rechner. Ohne Portangabe gilt der
+RTSP-Standardport **554**. Clients öffnen die angezeigte URL (`rtsp://IP/drone` entspricht
+`rtsp://IP:554/drone`):
 
 | Client | Aufruf |
 |---|---|
-| FFmpeg / ffplay | `ffplay -rtsp_transport tcp rtsp://HOST:8554/drone` |
-| Metadaten über FFmpeg | `ffmpeg -rtsp_transport tcp -i rtsp://HOST:8554/drone -map 0:d -c copy -f data pipe:1` |
-| OpenCV | `cv2.VideoCapture("rtsp://HOST:8554/drone", cv2.CAP_FFMPEG)` |
-| dronesim | `dronesim decode rtsp://HOST:8554/drone` |
+| FFmpeg / ffplay | `ffplay -rtsp_transport tcp rtsp://HOST/drone` |
+| Metadaten über FFmpeg | `ffmpeg -rtsp_transport tcp -i rtsp://HOST/drone -map 0:d -c copy -f data pipe:1` |
+| OpenCV | `cv2.VideoCapture("rtsp://HOST/drone", cv2.CAP_FFMPEG)` |
+| dronesim | `dronesim decode rtsp://HOST/drone` |
 
 ```
-$ ffprobe -rtsp_transport tcp rtsp://127.0.0.1:8554/drone
-Input #0, rtsp, from 'rtsp://127.0.0.1:8554/drone':
+$ ffprobe -rtsp_transport tcp rtsp://127.0.0.1/drone
+Input #0, rtsp, from 'rtsp://127.0.0.1/drone':
   Program 1
   Stream #0:1: Video: h264 (High) ([27][0][0][0] / 0x001B), yuv420p(progressive), 640x360, 25 fps
   Stream #0:0: Data: klv (KLVA / 0x41564C4B)
 ```
 
-Details:
+### Port 554 unter Linux
+
+Ports unter 1024 dürfen unter Linux nur mit besonderen Rechten geöffnet werden. Ohne diese Rechte
+bricht dronesim mit einer erklärenden Meldung ab. Lösungen (eine genügt):
+
+```bash
+# a) dem Python-Interpreter der venv einmalig das Recht geben, Ports < 1024 zu öffnen
+sudo setcap cap_net_bind_service=+ep "$(readlink -f .venv/bin/python)"
+# b) systemweit erlauben (bis zum Neustart; dauerhaft über /etc/sysctl.d/)
+sudo sysctl net.ipv4.ip_unprivileged_port_start=554
+# c) als root starten (nicht empfohlen) oder per Docker/Firewall von 554 auf 8554 weiterleiten
+```
+
+Unter Windows ist das nicht nötig, unter macOS ab 10.14 in der Regel auch nicht. Die Firewall muss eingehende Verbindungen
+auf TCP 554 erlauben. Für RTP über UDP zusätzlich die vom Server gewählten UDP-Ports, oder die Clients
+nutzen `-rtsp_transport tcp`. Dann reicht TCP 554 allein.
+
+### Details
 
 - **Transport-Inhalt:** Der komplette MPEG-TS (H.264 + synchrones KLV) wird als *MP2T über RTP*
   übertragen (RFC 2250, Payload-Typ 33). Getrennte RTP-Spuren für H.264 und KLV (RFC 6597) sind keine
@@ -109,13 +129,21 @@ Details:
   getrennt, die anderen laufen weiter.
 - **Keine Authentifizierung.** Für den Einsatz außerhalb eines vertrauenswürdigen Netzes deshalb
   per Firewall absichern.
-- RTSP lässt sich mit anderen Zielen kombinieren, z. B. `-o rtsp://0.0.0.0:8554/drone -o mitschnitt.ts`.
+- RTSP lässt sich mit anderen Zielen kombinieren, z. B. `-o rtsp://0.0.0.0:554/drone -o mitschnitt.ts`.
 - Nicht getestet habe ich bisher VLC, GStreamer und Videomanagement-Systeme. Prinzipiell
   unterstützen VLC und GStreamer MP2T über RTSP. Software, die per RTSP ausschließlich H.264-RTP
   akzeptiert, bekommt die Metadaten auf diesem Weg nicht. Für sie gibt es die JSON- oder
   KLV-Telemetrie per UDP.
-- **RTMP wird nicht unterstützt** (`rtmp://` wird mit einer Meldung abgelehnt): RTMP nutzt den
-  Container FLV, und FLV kann keine KLV-Metadaten transportieren.
+- **RTMP (Port 1935) wird nicht unterstützt** (`rtmp://` wird mit einer Meldung abgelehnt): RTMP
+  nutzt den Container FLV, und FLV kann keine KLV-Metadaten transportieren. Über RTMP käme nur das
+  Video an.
+
+## Wird FFmpeg benötigt?
+
+Für die Simulation selbst nicht: Flugbahn, Kamera, Sichtkegel, Bild, Metadaten, das Einfügen der
+KLV in den Transportstream und der RTSP-Server sind eigener Python-Code. FFmpeg wird nur als
+**H.264-Encoder** gebraucht, also um die gerenderten Bilder zu komprimieren. Unkomprimiert hätte ein
+720p-Feed mit 25 fps rund 550 Mbit/s, und RTSP-Clients erwarten ohnehin H.264.
 
 ## Einbindung in andere Software über FFmpeg
 
@@ -141,7 +169,7 @@ $ ffprobe udp://127.0.0.1:5000
 Weitere Ausgabeziele (`-o` ist mehrfach möglich, alle Ziele bekommen denselben Stream):
 
 ```bash
-dronesim stream -o rtsp://0.0.0.0:8554/drone                # eingebauter RTSP-Server
+dronesim stream -o rtsp://0.0.0.0:554/drone                # eingebauter RTSP-Server
 dronesim stream -o udp://239.1.1.1:5000?ttl=4               # Multicast
 dronesim stream -o "srt://0.0.0.0:9000?mode=listener"       # SRT (über FFmpeg, ohne Remux)
 dronesim stream -o tcp://127.0.0.1:7000?listen=1            # jede andere FFmpeg-URL
@@ -280,7 +308,7 @@ dronesim snapshot -s patrol --time 42 -o bild.png --json      # Einzelbild + Tel
 | Option | Bedeutung |
 |---|---|
 | `-s, --scenario` | Preset-Name oder TOML-Datei |
-| `-o, --output` | Ziel (mehrfach): `rtsp://0.0.0.0:8554/drone`, `udp://…`, Datei, `-`, `srt://…` … |
+| `-o, --output` | Ziel (mehrfach): `rtsp://0.0.0.0:554/drone`, `udp://…`, Datei, `-`, `srt://…` … |
 | `--width/--height/--fps` | Bildformat (Standard 1280x720 @ 25; auch `30000/1001`) |
 | `--duration / --loops / --frames` | Laufzeit begrenzen (Standard: endlos) |
 | `--realtime / --no-realtime` | Echtzeit (Standard bei Netzwerk/stdout) oder so schnell wie möglich (reine Datei) |

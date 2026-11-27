@@ -360,7 +360,7 @@ class _Connection(threading.Thread):
 class RtspServer:
     """Serve a live MPEG-TS byte stream to RTSP clients."""
 
-    def __init__(self, host: str = "0.0.0.0", port: int = 8554, path: str = "/drone", *,
+    def __init__(self, host: str = "0.0.0.0", port: int = 554, path: str = "/drone", *,
                  session_name: str = "DroneSim", max_queue: int = 4096,
                  log: Callable[[str], None] | None = None) -> None:
         self.host = host
@@ -389,14 +389,30 @@ class RtspServer:
             sock.bind(info[4])
         except OSError as exc:
             sock.close()
-            raise OSError(f"RTSP-Server kann {self.host}:{self.port} nicht öffnen ({exc.strerror}). "
-                          "rtsp:// startet einen eingebauten Server: Host muss eine lokale Adresse sein, "
-                          "z. B. rtsp://0.0.0.0:8554/drone") from None
+            raise OSError(self._bind_error_hint(exc)) from None
         sock.listen(16)
         self.port = sock.getsockname()[1]
         self._sock = sock
         self._thread = threading.Thread(target=self._accept_loop, name="rtsp-accept", daemon=True)
         self._thread.start()
+
+    def _bind_error_hint(self, exc: OSError) -> str:
+        import errno
+
+        msg = f"RTSP-Server kann {self.host}:{self.port} nicht öffnen ({exc.strerror})."
+        if exc.errno == errno.EACCES and self.port < 1024:
+            return (msg + f" Ports unter 1024 brauchen unter Linux besondere Rechte. Möglichkeiten: "
+                    f"(1) einmalig 'sudo setcap cap_net_bind_service=+ep \"$(readlink -f \"$(which python3)\")\"' "
+                    "(bzw. den Python-Interpreter der venv), "
+                    f"(2) 'sudo sysctl net.ipv4.ip_unprivileged_port_start={self.port}', "
+                    f"(3) Port weiterleiten, z. B. Docker '-p {self.port}:8554', oder "
+                    "(4) einen anderen Port verwenden, z. B. rtsp://0.0.0.0:8554/drone.")
+        if exc.errno == errno.EADDRINUSE:
+            return msg + " Der Port ist bereits belegt (läuft schon ein RTSP-Server/eine Kamera-Software?)."
+        if exc.errno == errno.EADDRNOTAVAIL:
+            return (msg + " rtsp:// startet einen eingebauten Server: Die Adresse muss zu diesem Rechner gehören, "
+                    "z. B. rtsp://0.0.0.0:554/drone (alle Netzwerkschnittstellen).")
+        return msg
 
     def close(self) -> None:
         if self._sock is not None:
@@ -453,7 +469,8 @@ class RtspServer:
     def url(self, host: str | None = None) -> str:
         if host is None:
             host = "127.0.0.1" if self.host in ("0.0.0.0", "", "::") else self.host
-        return f"rtsp://{host}:{self.port}{self.path}"
+        port = "" if self.port == 554 else f":{self.port}"  # 554 is the RTSP default port
+        return f"rtsp://{host}{port}{self.path}"
 
     # -- data ------------------------------------------------------------------
 
