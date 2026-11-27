@@ -179,11 +179,31 @@ class FFmpegPassthroughOutput(TsOutput):
             self._proc.kill()
 
 
+class RtspOutput(TsOutput):
+    """Built-in RTSP server (see :mod:`dronesim.rtsp`); never blocks the feed."""
+
+    critical = False
+
+    def __init__(self, host: str, port: int, path: str) -> None:
+        from .rtsp import RtspServer
+
+        self.server = RtspServer(host, port, path)
+        self.server.start()
+        self.name = self.server.url()
+
+    def write(self, data: bytes) -> None:
+        self.server.broadcast(data)
+
+    def close(self) -> None:
+        self.server.close()
+
+
 def open_output(spec: str, ffmpeg: str = "ffmpeg", loglevel: str = "warning") -> TsOutput:
     """Create an output from a CLI spec.
 
     ``-``: stdout. ``udp://host:port?ttl=&pkt_size=&localaddr=``: UDP (unicast/multicast).
-    ``file:path`` or a plain path: file. Any other ``scheme://``: handed to ffmpeg.
+    ``rtsp://bind-host:port/path``: built-in RTSP server. ``file:path`` or a plain path: file.
+    Any other ``scheme://``: handed to ffmpeg as a byte stream.
     """
     if spec == "-":
         return StdoutOutput()
@@ -203,6 +223,13 @@ def open_output(spec: str, ffmpeg: str = "ffmpeg", loglevel: str = "warning") ->
             pkt_size=int(q.get("pkt_size", 7 * TS_PACKET_SIZE)),
             ttl=int(q["ttl"]) if "ttl" in q else None,
             localaddr=q.get("localaddr"),
+        )
+    if url.scheme == "rtsp":
+        return RtspOutput(url.hostname or "0.0.0.0", url.port or 8554, url.path or "/drone")
+    if url.scheme in ("rtmp", "rtmps", "rtsps"):
+        raise ValueError(
+            f"{url.scheme}:// wird nicht unterstützt: RTMP (FLV) kann keine KLV-Metadaten transportieren. "
+            "Verwende den eingebauten RTSP-Server (rtsp://0.0.0.0:8554/drone), udp:// oder srt://."
         )
     return FFmpegPassthroughOutput(spec, ffmpeg, loglevel)
 

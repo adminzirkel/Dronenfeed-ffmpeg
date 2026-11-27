@@ -18,7 +18,9 @@ GStreamer, eigene Software).
   eine ganze Zahl von Frames. Zeitstempel laufen weiter.
 - Zusätzlich optional: JSON-Telemetrie per UDP oder als Datei (mit expliziten
   Sichtkegel-Strahlen und GeoJSON-Polygon) sowie rohe KLV-Pakete per UDP.
-- Ausgabe nach UDP (Unicast/Multicast), Datei, stdout und über FFmpeg nach SRT, TCP, RIST usw.
+- **Eingebauter RTSP-Server** (`rtsp://…:8554/drone`): Video und Metadaten zusammen, für mehrere
+  Clients gleichzeitig, per TCP oder UDP. Ein externer RTSP-Server ist nicht nötig.
+- Weitere Ausgaben: UDP (Unicast/Multicast), Datei, stdout und über FFmpeg nach SRT, TCP, RIST usw.
 
 ![Beispielbild: Szenario orbit mit HUD und Minikarte (Sichtkegel in Cyan)](docs/beispiel_orbit.jpg)
 
@@ -42,6 +44,14 @@ ffplay -fflags nobuffer -flags low_delay udp://127.0.0.1:5000
 dronesim decode udp://127.0.0.1:5000 --compact
 ```
 
+Oder als RTSP-Stream:
+
+```bash
+dronesim stream -o rtsp://0.0.0.0:8554/drone
+ffplay -rtsp_transport tcp rtsp://127.0.0.1:8554/drone
+dronesim decode rtsp://127.0.0.1:8554/drone --compact
+```
+
 Beenden mit `Strg+C`. FFmpeg wird dabei sauber abgeschlossen.
 
 ## Funktionsweise
@@ -57,6 +67,55 @@ FFmpeg übernimmt die H.264-Kodierung und das MPEG-TS-Muxing des Videos. Die KLV
 danach direkt in den Transportstream eingefügt: als eigener Metadaten-Stream in der PMT
 (`stream_type 0x15`, Metadata-Descriptor `KLVA`) und mit jeweils dem PTS des zugehörigen
 Videoframes. Warum nicht FFmpeg selbst? Siehe [FFmpeg und KLV](#ffmpeg-und-klv).
+
+## RTSP
+
+```bash
+dronesim stream -o rtsp://0.0.0.0:8554/drone
+# [dronesim] RTSP-Server läuft: rtsp://127.0.0.1:8554/drone  (im Netzwerk: rtsp://192.168.1.20:8554/drone)
+```
+
+`-o rtsp://ADRESSE:PORT/PFAD` startet einen **eingebauten RTSP-Server**. Die Adresse ist die, auf
+der dronesim lauscht: `0.0.0.0` für alle Netzwerkschnittstellen, `127.0.0.1` nur für den eigenen
+Rechner. Clients öffnen die angezeigte URL:
+
+| Client | Aufruf |
+|---|---|
+| FFmpeg / ffplay | `ffplay -rtsp_transport tcp rtsp://HOST:8554/drone` |
+| Metadaten über FFmpeg | `ffmpeg -rtsp_transport tcp -i rtsp://HOST:8554/drone -map 0:d -c copy -f data pipe:1` |
+| OpenCV | `cv2.VideoCapture("rtsp://HOST:8554/drone", cv2.CAP_FFMPEG)` |
+| dronesim | `dronesim decode rtsp://HOST:8554/drone` |
+
+```
+$ ffprobe -rtsp_transport tcp rtsp://127.0.0.1:8554/drone
+Input #0, rtsp, from 'rtsp://127.0.0.1:8554/drone':
+  Program 1
+  Stream #0:1: Video: h264 (High) ([27][0][0][0] / 0x001B), yuv420p(progressive), 640x360, 25 fps
+  Stream #0:0: Data: klv (KLVA / 0x41564C4B)
+```
+
+Details:
+
+- **Transport-Inhalt:** Der komplette MPEG-TS (H.264 + synchrones KLV) wird als *MP2T über RTP*
+  übertragen (RFC 2250, Payload-Typ 33). Getrennte RTP-Spuren für H.264 und KLV (RFC 6597) sind keine
+  Option, weil FFmpegs RTSP-Client KLV über RTP nicht entpacken kann. Mit MP2T bekommt jede
+  FFmpeg-basierte Software Video *und* Metadaten, bildgenau wie über UDP.
+- **Transport-Protokoll:** RTP über TCP (interleaved, `-rtsp_transport tcp`, robust bei Firewalls
+  und NAT) oder über UDP (Unicast). FFmpeg probiert ohne Angabe zuerst UDP.
+- Beliebig viele Clients gleichzeitig. Ein neuer Client bekommt PAT/PMT und den Stream ab dem
+  nächsten Keyframe (≤ 1 s, siehe `--gop`). Er startet damit ohne Decoderfehler und ohne zusätzliche
+  Latenz.
+- Der Feed läuft unabhängig davon, ob Clients verbunden sind. Ein zu langsamer Client wird
+  getrennt, die anderen laufen weiter.
+- **Keine Authentifizierung.** Für den Einsatz außerhalb eines vertrauenswürdigen Netzes deshalb
+  per Firewall absichern.
+- RTSP lässt sich mit anderen Zielen kombinieren, z. B. `-o rtsp://0.0.0.0:8554/drone -o mitschnitt.ts`.
+- Nicht getestet habe ich bisher VLC, GStreamer und Videomanagement-Systeme. Prinzipiell
+  unterstützen VLC und GStreamer MP2T über RTSP. Software, die per RTSP ausschließlich H.264-RTP
+  akzeptiert, bekommt die Metadaten auf diesem Weg nicht. Für sie gibt es die JSON- oder
+  KLV-Telemetrie per UDP.
+- **RTMP wird nicht unterstützt** (`rtmp://` wird mit einer Meldung abgelehnt): RTMP nutzt den
+  Container FLV, und FLV kann keine KLV-Metadaten transportieren.
 
 ## Einbindung in andere Software über FFmpeg
 
@@ -82,6 +141,7 @@ $ ffprobe udp://127.0.0.1:5000
 Weitere Ausgabeziele (`-o` ist mehrfach möglich, alle Ziele bekommen denselben Stream):
 
 ```bash
+dronesim stream -o rtsp://0.0.0.0:8554/drone                # eingebauter RTSP-Server
 dronesim stream -o udp://239.1.1.1:5000?ttl=4               # Multicast
 dronesim stream -o "srt://0.0.0.0:9000?mode=listener"       # SRT (über FFmpeg, ohne Remux)
 dronesim stream -o tcp://127.0.0.1:7000?listen=1            # jede andere FFmpeg-URL
@@ -220,7 +280,7 @@ dronesim snapshot -s patrol --time 42 -o bild.png --json      # Einzelbild + Tel
 | Option | Bedeutung |
 |---|---|
 | `-s, --scenario` | Preset-Name oder TOML-Datei |
-| `-o, --output` | Ziel (mehrfach): `udp://…`, Datei, `-`, `srt://…` … |
+| `-o, --output` | Ziel (mehrfach): `rtsp://0.0.0.0:8554/drone`, `udp://…`, Datei, `-`, `srt://…` … |
 | `--width/--height/--fps` | Bildformat (Standard 1280x720 @ 25; auch `30000/1001`) |
 | `--duration / --loops / --frames` | Laufzeit begrenzen (Standard: endlos) |
 | `--realtime / --no-realtime` | Echtzeit (Standard bei Netzwerk/stdout) oder so schnell wie möglich (reine Datei) |
@@ -280,8 +340,8 @@ pytest -q
 Die Suite prüft unter anderem die Kodierung gegen Beispielwerte aus ST 0601, CRC/PTS/PMT im
 Transportstream, die Konsistenz von KLV und Sichtkegel (Rekonstruktion wie beim Empfänger),
 dass die Bildmitte tatsächlich das gemeldete Ziel zeigt, und End-to-End mit echtem FFmpeg: ffprobe-
-Erkennung, KLV-Extraktion, PTS-Gleichheit von KLV und Video, Live-UDP mit FFmpeg als Empfänger,
-stdout-Pipe. Tests, die FFmpeg brauchen, werden ohne FFmpeg übersprungen.
+Erkennung, KLV-Extraktion, PTS-Gleichheit von KLV und Video, Live-UDP und RTSP (TCP und UDP) mit
+FFmpeg als Empfänger, stdout-Pipe. Der RTSP-Server wird zusätzlich auf Protokollebene geprüft. Tests, die FFmpeg brauchen, werden ohne FFmpeg übersprungen.
 
 ## Projektstruktur
 
@@ -298,7 +358,8 @@ src/dronesim/
   klv.py         MISB ST 0601 Encoder/Decoder
   mpegts.py      KLV-Injector (ST 1402) und TS-Demuxer
   encoder.py     FFmpeg-Prozess und Datenfluss
-  outputs.py     UDP/Datei/stdout/FFmpeg-Ausgaben, Telemetrie-Senken
+  outputs.py     UDP/Datei/stdout/RTSP/FFmpeg-Ausgaben, Telemetrie-Senken
+  rtsp.py        eingebauter RTSP-Server (MP2T über RTP, TCP/UDP, mehrere Clients)
   feed.py        Echtzeit-Schleife
   decode.py      KLV aus Datei/UDP/beliebiger FFmpeg-Eingabe lesen
 tests/           pytest-Suite

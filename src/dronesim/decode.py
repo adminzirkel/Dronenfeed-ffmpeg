@@ -47,7 +47,8 @@ def iter_ts_chunks(source: str, ffmpeg: str = "ffmpeg", chunk_size: int = 1 << 1
     # Anything else (srt://, rtp://, http://, ...): let ffmpeg receive and remux to TS.
     # FFmpeg's demuxer removes the AU Cell headers, its muxer writes the plain KLV.
     # TsDemuxer handles both variants.
-    cmd = [ffmpeg, "-hide_banner", "-nostats", "-loglevel", "error", "-i", source,
+    transport = ["-rtsp_transport", "tcp"] if url.scheme == "rtsp" else []
+    cmd = [ffmpeg, "-hide_banner", "-nostats", "-loglevel", "error", *transport, "-i", source,
            "-map", "0:d", "-c", "copy", "-f", "mpegts", "pipe:1"]
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE)
     try:

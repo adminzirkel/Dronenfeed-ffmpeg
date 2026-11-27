@@ -146,9 +146,17 @@ def cmd_stream(args: argparse.Namespace) -> int:
              f"Pfadlänge {sim.path_length:.0f} m, {args.width}x{args.height} @ {float(args.fps):g} fps")
         _log(f"KLV: MISB ST 0601 ({args.klv_mode}), Ausgabe: {', '.join(o.name for o in outputs)}"
              + (" (Echtzeit)" if realtime else " (so schnell wie möglich)"))
-        for spec in specs:
+        for spec, out in zip(specs, outputs):
             if spec.startswith("udp://"):
                 _log(f"Ansehen: ffplay -fflags nobuffer -flags low_delay {spec.split('?')[0]}")
+            server = getattr(out, "server", None)
+            if server is not None:
+                from .rtsp import local_ip
+
+                lan = local_ip()
+                _log(f"RTSP-Server läuft: {server.url()}"
+                     + (f"  (im Netzwerk: {server.url(lan)})" if lan and server.host in ("0.0.0.0", "") else ""))
+                _log(f"Ansehen: ffplay -rtsp_transport tcp {server.url()}")
         if args.klv_mode == "async":
             _log("Hinweis: FFmpeg 6.x liest asynchrones KLV fehlerhaft (5 Bytes fehlen). 'sync' ist empfohlen.")
 
@@ -258,8 +266,9 @@ def build_parser() -> argparse.ArgumentParser:
     _render_args(p)
     g = p.add_argument_group("Ausgabe")
     g.add_argument("-o", "--output", action="append",
-                   help="Ziel, mehrfach möglich: udp://HOST:PORT[?ttl=N], Dateipfad.ts, '-' (stdout) "
-                        f"oder jede andere FFmpeg-URL (srt://, tcp://, rist://). Standard: {DEFAULT_OUTPUT}")
+                   help="Ziel, mehrfach möglich: udp://HOST:PORT[?ttl=N], rtsp://0.0.0.0:8554/drone "
+                        "(eingebauter RTSP-Server), Dateipfad.ts, '-' (stdout) oder jede andere FFmpeg-URL "
+                        f"(srt://, tcp://, rist://). Standard: {DEFAULT_OUTPUT}")
     lim = g.add_mutually_exclusive_group()
     lim.add_argument("--duration", type=float, help="Laufzeit in Sekunden")
     lim.add_argument("--loops", type=int, help="Anzahl Schleifen")
