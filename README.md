@@ -9,6 +9,8 @@ GStreamer, eigene Software).
 - Video: synthetische Luftbildansicht (Felder, Wald, Wasser, Straßen, Ortschaft, Zielmarke,
   100-m-Raster), die mit **demselben Kameramodell** gerendert wird wie die Metadaten. Was die KLV
   als Bildmitte oder Bildecke meldet, ist im Bild genau dort zu sehen.
+- **Realistische 3D-Szene** aus amtlichen Geodaten: echte Luftbilder, Geländemodell und
+  3D-Gebäudemodell, z. B. ein Kreisflug um den **Havelberger Dom** (`-s havelberg`).
 - Metadaten pro Frame: Sensorposition (WGS84), Höhe, Heading/Pitch/Roll, relative
   Gimbal-Winkel, horizontaler und vertikaler Bildwinkel, Bildmittelpunkt am Boden, Schrägentfernung
   und die **vier Eckpunkte des Sichtkegels am Boden**.
@@ -22,7 +24,9 @@ GStreamer, eigene Software).
   Clients gleichzeitig, per TCP oder UDP. Ein externer RTSP-Server ist nicht nötig.
 - Weitere Ausgaben: UDP (Unicast/Multicast), Datei, stdout und über FFmpeg nach SRT, TCP, RIST usw.
 
-![Beispielbild: Szenario orbit mit HUD und Minikarte (Sichtkegel in Cyan)](docs/beispiel_orbit.jpg)
+![Szenario havelberg: Kreisflug um den Havelberger Dom aus echten Geodaten](docs/beispiel_havelberg.jpg)
+
+![Szenario orbit: synthetische Landschaft mit HUD und Minikarte (Sichtkegel in Cyan)](docs/beispiel_orbit.jpg)
 
 ## Schnellstart
 
@@ -79,7 +83,8 @@ Alternativ auf GitHub den Branch auswählen, unter *Code → Download ZIP* herun
 
 **3. Starten:** Doppelklick auf **`start-windows.bat`**. Beim ersten Start richtet das Skript die
 Python-Umgebung ein, danach läuft der Feed unter `rtsp://<IP-dieses-PCs>/drone` (Port 554).
-Optionen hängst du einfach an, z. B. `start-windows.bat -s patrol --width 1920 --height 1080`.
+Optionen hängst du einfach an, z. B. `start-windows.bat -s havelberg` für den Havelberger Dom oder
+`start-windows.bat -s patrol --width 1920 --height 1080`.
 
 Oder von Hand (ohne Aktivieren der venv, das umgeht PowerShell-Skriptsperren):
 
@@ -87,6 +92,7 @@ Oder von Hand (ohne Aktivieren der venv, das umgeht PowerShell-Skriptsperren):
 py -3 -m venv .venv
 .venv\Scripts\python -m pip install -e ".[dev]"
 .venv\Scripts\dronesim stream -o rtsp://0.0.0.0/drone
+.venv\Scripts\dronesim stream -s havelberg -o rtsp://0.0.0.0/drone   # Havelberger Dom (3D)
 .venv\Scripts\python -m pytest -q          # optional: Tests
 ```
 
@@ -321,11 +327,62 @@ der Sichtkegel vollständig beschrieben. Die Bodenpunkte (Tags 23–25, 82–89)
 falls die Software nicht selbst rechnen will. Wenn eine Bildecke über dem Horizont liegt, entfallen die
 Eckpunkte. Liegt die Blickachse darüber, entfallen auch Bildmitte und Entfernung.
 
+## Realistische 3D-Szene: Havelberger Dom
+
+```bash
+pip install -e ".[geo]"                                     # einmalig: OpenGL-Anbindung (moderngl)
+dronesim stream -s havelberg -o rtsp://0.0.0.0/drone        # Kreisflug um den Dom als RTSP-Stream
+dronesim snapshot -s havelberg --time 30 -o dom.png         # Einzelbild zum Prüfen
+```
+
+Das Szenario `havelberg` umkreist den Dom St. Marien in Havelberg in 110 m Höhe (Radius 200 m,
+8 m/s, Schleife 157 s). Die Kamera verfolgt den Dom und zoomt langsam. Das Bild entsteht aus
+**amtlichen Geodaten des Landes Sachsen-Anhalt**, die beim ersten Start automatisch geladen werden:
+
+| Daten | Inhalt | Verwendung |
+|---|---|---|
+| Digitale Orthophotos DOP20 (WMS) | Luftbilder mit 20 cm Bodenauflösung | Boden- und Dachtextur |
+| Digitales Geländemodell DGM1 (WCS) | Geländehöhen im 1-m-Raster | Domberg, Havelniederung |
+| 3D-Gebäudemodell LoD2 (CityGML) | Gebäude mit Dachformen, 2×2-km-Kacheln | Dom, Kloster, Stadt (ca. 2800 Gebäude) |
+
+- **Erster Start:** Etwa 45 MB werden von `geodatenportal.sachsen-anhalt.de` geladen. Das dauert
+  ungefähr eine Minute. Danach kommt alles aus dem Zwischenspeicher, und der Start dauert wenige
+  Sekunden. Speicherort: Linux `~/.cache/dronesim`, Windows `%LOCALAPPDATA%\dronesim\cache`, macOS
+  `~/Library/Caches/dronesim`. Ändern mit `--geodata-cache ORDNER` oder der Umgebungsvariable
+  `DRONESIM_CACHE`.
+- **Darstellung:** OpenGL über die Grafikkarte (moderngl). Gelände und Dächer tragen das Luftbild,
+  die Fassaden sind künstlich erzeugt (Backstein mit romanischen Rundbogenfenstern für Dom und
+  Kloster, Putz mit Fensterreihen für Wohnhäuser). Dazu kommen Sonnenlicht, Himmel, Dunst und
+  4-fache Kantenglättung.
+- **Leistung:** Mit Grafikkarte, auch einer integrierten, sind 25 Bilder/s bei 1280×720 kein
+  Problem. Ohne Grafiktreiber läuft Software-OpenGL mit etwa 7 bis 11 Bildern/s. dronesim weist
+  darauf hin, wiederholt dann Bilder und hält Zeitstempel und Metadaten trotzdem exakt. Entlastung:
+  `--msaa 0 --width 960 --height 540`.
+- **Metadaten:** Der Sichtkegel wird mit dem echten Gelände (DGM1) geschnitten. Bildmitte und
+  Eckpunkte liegen damit auf der tatsächlichen Geländehöhe, also z. B. 47 m über NHN auf dem
+  Domberg und 24 m an der Havel. Gebäude werden dabei nicht berücksichtigt, wie bei
+  FMV-Systemen mit Geländemodell üblich: Zielt die Kamera auf den Turm, liegt der gemeldete
+  Bodenpunkt hinter ihm.
+- **Grenzen:** Fassaden sind keine Fotos (LoD2 enthält keine Fassadentexturen). Bäume sind nur
+  im Luftbild enthalten, also flach. Hohe Dächer können im Luftbild um einige Meter versetzt sein,
+  weil normale Orthophotos keine „True Orthophotos“ sind.
+- **Andere Orte:** Jeder Ort in Sachsen-Anhalt funktioniert mit einem eigenen Szenario mit
+  `[scene] type = "geo"` und dem Bezugspunkt unter `[origin]` (Vorlage:
+  `src/dronesim/scenarios/havelberg.toml`). Für andere Bundesländer müsste ein weiterer
+  Datenanbieter ergänzt werden (`src/dronesim/geodata.py`).
+
+**Lizenz und Quellenvermerk:** Geodaten © GeoBasis-DE / LVermGeo ST, lizenziert unter der
+[Datenlizenz Deutschland – Namensnennung – Version 2.0](https://www.govdata.de/dl-de/by-2-0).
+Die Daten werden für die Darstellung verändert (3D-Aufbereitung, Texturierung). Der
+Quellenvermerk wird im Bild unten rechts eingeblendet. Bitte bei einer Weitergabe des Streams
+oder von Aufnahmen beibehalten.
+
 ## Szenarien
 
 ```
 $ dronesim scenarios
 figure8      129.0 s    1548 m  Liegende Acht (600 x 200 m) in 120 m AGL, Kamera starr 35 Grad nach vorne unten
+havelberg    157.1 s    1257 m  Kreisflug um den Havelberger Dom: echte Luftbilder, Gelände und 3D-Gebäudemodell (Geodaten Sachsen-Anhalt)
 orbit         94.2 s     942 m  Kreisflug (r=150 m, 100 m AGL) um einen Zielpunkt, Kamera verfolgt den Zielpunkt, langsamer Zoom
 patrol       179.3 s    2690 m  Rundflug über Wegpunkte (150 m AGL), Kamera schwenkt +/-60 Grad seitlich (Überwachungs-Scan)
 survey       400.4 s    3203 m  Mäander-Vermessungsflug (80 m AGL) mit senkrecht nach unten blickender Kamera (Nadir)
@@ -440,7 +497,11 @@ Die Suite prüft unter anderem die Kodierung gegen Beispielwerte aus ST 0601, CR
 Transportstream, die Konsistenz von KLV und Sichtkegel (Rekonstruktion wie beim Empfänger),
 dass die Bildmitte tatsächlich das gemeldete Ziel zeigt, und End-to-End mit echtem FFmpeg: ffprobe-
 Erkennung, KLV-Extraktion, PTS-Gleichheit von KLV und Video, Live-UDP und RTSP (TCP und UDP) mit
-FFmpeg als Empfänger, stdout-Pipe. Der RTSP-Server wird zusätzlich auf Protokollebene geprüft. Tests, die FFmpeg brauchen, werden ohne FFmpeg übersprungen.
+FFmpeg als Empfänger, stdout-Pipe. Der RTSP-Server wird zusätzlich auf Protokollebene geprüft. Für
+die 3D-Szene: UTM-Umrechnung gegen PROJ-Referenzwerte, CityGML-Auswertung und Triangulierung,
+Geländeschnitt, der Download-Ablauf (offline gegen einen simulierten Server) und der
+OpenGL-Renderer („Bildmitte zeigt den gemeldeten Punkt“). Tests, die FFmpeg oder OpenGL brauchen,
+werden ohne diese übersprungen.
 
 ## Projektstruktur
 
@@ -453,7 +514,13 @@ src/dronesim/
   geo.py         WGS84 <-> lokales NED
   attitude.py    Rotationen (Luftfahrtkonvention)
   camera.py      Lochkamera, Eckstrahlen, Bodenschnitt
-  render.py      Bodentextur (Mipmaps), Raycasting-Renderer, HUD, Minikarte
+  render.py      synthetische Bodentextur (Mipmaps), Raycasting-Renderer
+  overlay.py     Einblendungen: Telemetrie, Fadenkreuz, Minikarte mit Sichtkegel, Quellenvermerk
+  render3d.py    OpenGL-Renderer für reale 3D-Szenen (moderngl)
+  geoscene.py    3D-Szene aus Geodaten: Gelände, Gebäude, Luftbilder, Geländeschnitt
+  geodata.py     Download und Zwischenspeicher der Geodaten Sachsen-Anhalt (WMS, WCS, LoD2)
+  citygml.py     LoD2-Gebäudemodelle (CityGML) lesen und triangulieren
+  utm.py         UTM-Umrechnung (ETRS89, Krüger-Reihen)
   klv.py         MISB ST 0601 Encoder/Decoder
   mpegts.py      KLV-Injector (ST 1402) und TS-Demuxer
   encoder.py     FFmpeg-Prozess und Datenfluss

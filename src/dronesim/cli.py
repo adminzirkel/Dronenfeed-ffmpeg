@@ -73,6 +73,12 @@ def _render_args(p: argparse.ArgumentParser) -> None:
     g.add_argument("--texture-resolution", type=float, default=0.5, help="Bodentextur in m/Pixel (Standard: 0.5)")
     g.add_argument("--seed", type=int, default=7, help="Zufallsstartwert der Bodentextur")
     g.add_argument("--threads", type=int, help="Render-Threads (Standard: min(4, CPUs))")
+    g = p.add_argument_group("Reale 3D-Szene (Szenarien mit [scene] type = \"geo\", z. B. havelberg)")
+    g.add_argument("--msaa", type=int, default=4, help="Kantenglättung (Multisampling, 0 = aus, Standard: 4)")
+    g.add_argument("--geodata-cache", metavar="ORDNER",
+                   help="Zwischenspeicher für heruntergeladene Geodaten (Standard: Benutzer-Cache, "
+                        "oder Umgebungsvariable DRONESIM_CACHE)")
+    g.add_argument("--no-buildings", action="store_true", help="Keine 3D-Gebäude laden (nur Gelände + Luftbild)")
 
 
 def build_scenario(args: argparse.Namespace):
@@ -93,13 +99,56 @@ def build_scenario(args: argparse.Namespace):
     return scenario
 
 
-def build_renderer(args: argparse.Namespace, sim: Simulator):
-    from .render import GroundTexture, Renderer
+def load_scene(args: argparse.Namespace, scenario):
+    """Download/build the real-world 3D scene for ``[scene] type = "geo"`` (else ``None``)."""
+    if scenario.scene.type != "geo":
+        return None
+    from .geoscene import build_geo_scene
 
-    texture = GroundTexture(args.texture_size, args.texture_resolution, seed=args.seed,
-                            grid_spacing_m=None if args.no_grid else 100.0)
-    return Renderer(args.width, args.height, texture, hud=not args.no_hud, minimap=not args.no_minimap,
-                    path_ne=sim.path.polyline(400), poi_ne=sim.poi[:2], threads=args.threads)
+    sp = scenario.scene
+    _log(f"Lade Geodaten ({sp.provider}, {2 * sp.extent_m:.0f} x {2 * sp.extent_m:.0f} m). "
+         "Beim ersten Start dauert das etwas, danach kommen sie aus dem Zwischenspeicher.")
+    return build_geo_scene(
+        scenario.origin.lat, scenario.origin.lon, scenario.origin.ground_altitude_msl, provider=sp.provider,
+        extent_m=sp.extent_m, ortho_fine_extent_m=sp.ortho_fine_extent_m, ortho_fine_mpp=sp.ortho_fine_mpp,
+        ortho_coarse_mpp=sp.ortho_coarse_mpp, terrain_mesh_m=sp.terrain_mesh_m,
+        buildings=sp.buildings and not getattr(args, "no_buildings", False),
+        cache_dir=args.geodata_cache, log=_log)
+
+
+def build_renderer(args: argparse.Namespace, sim: Simulator, scene=None):
+    if scene is None:
+        from .render import GroundTexture, Renderer
+
+        texture = GroundTexture(args.texture_size, args.texture_resolution, seed=args.seed,
+                                grid_spacing_m=None if args.no_grid else 100.0)
+        return Renderer(args.width, args.height, texture, hud=not args.no_hud, minimap=not args.no_minimap,
+                        path_ne=sim.path.polyline(400), poi_ne=sim.poi[:2], threads=args.threads)
+
+    from .geoscene import sample_ortho
+    from .overlay import Overlay
+
+    try:
+        from .render3d import GeoRenderer
+    except ImportError as exc:  # pragma: no cover - depends on installation
+        raise EncoderError("Für reale 3D-Szenen wird moderngl benötigt: pip install -e \".[geo]\"") from exc
+    overlay = Overlay(args.width, args.height, hud=not args.no_hud, minimap=not args.no_minimap,
+                      path_ne=sim.path.polyline(400), poi_ne=sim.poi[:2], attribution=scene.attribution,
+                      minimap_background=lambda n, e: sample_ortho(scene, n, e))
+    sp = sim.scenario.scene
+    try:
+        renderer = GeoRenderer(args.width, args.height, scene, overlay, samples=args.msaa,
+                               visibility_m=sp.visibility_m, sun_azimuth_deg=sp.sun_azimuth_deg,
+                               sun_elevation_deg=sp.sun_elevation_deg)
+    except ImportError as exc:  # pragma: no cover
+        raise EncoderError("Für reale 3D-Szenen wird moderngl benötigt: pip install -e \".[geo]\"") from exc
+    except RuntimeError as exc:
+        raise EncoderError(f"OpenGL nicht verfügbar: {exc}") from exc
+    _log(f"3D-Renderer: OpenGL ({renderer.renderer_name}), Kantenglättung {renderer.samples}x")
+    if any(k in renderer.renderer_name.lower() for k in ("llvmpipe", "softpipe", "swiftshader", "software")):
+        _log("Hinweis: Es läuft Software-OpenGL ohne Grafikkarte (ca. 7-11 Bilder/s). Für 25 Bilder/s einen "
+             "Grafiktreiber verwenden oder entlasten mit --msaa 0 --width 960 --height 540.")
+    return renderer
 
 
 # ---------------------------------------------------------------------------
@@ -111,7 +160,13 @@ def cmd_stream(args: argparse.Namespace) -> int:
     scenario = build_scenario(args)
     specs = args.output or [DEFAULT_OUTPUT]
     realtime = args.realtime if args.realtime is not None else any(is_live_output(s) for s in specs)
-    sim = Simulator(scenario, args.width, args.height, float(args.fps), args.start_time)
+    try:
+        scene = load_scene(args, scenario)
+    except Exception as exc:  # noqa: BLE001 - network, data or parsing problems
+        _log(f"Fehler beim Laden der Geodaten: {exc}")
+        return 1
+    sim = Simulator(scenario, args.width, args.height, float(args.fps), args.start_time,
+                    terrain=scene.terrain if scene is not None else None)
 
     max_frames = args.frames
     if args.duration is not None:
@@ -136,7 +191,7 @@ def cmd_stream(args: argparse.Namespace) -> int:
             sinks.append(KlvUdpSink(*parse_host_port(spec)))
         if args.telemetry_file:
             sinks.append(JsonlFileSink(args.telemetry_file))
-        renderer = build_renderer(args, sim)
+        renderer = build_renderer(args, sim, scene)
         outputs = [open_output(s, args.ffmpeg, args.ffmpeg_loglevel) for s in specs]
         encoder = TsEncoder(args.width, args.height, args.fps, outputs, settings=settings, klv_mode=args.klv_mode)
         encoder.start()
@@ -227,10 +282,20 @@ def cmd_snapshot(args: argparse.Namespace) -> int:
     from PIL import Image
 
     scenario = build_scenario(args)
-    sim = Simulator(scenario, args.width, args.height, float(args.fps), args.start_time)
+    try:
+        scene = load_scene(args, scenario)
+    except Exception as exc:  # noqa: BLE001
+        _log(f"Fehler beim Laden der Geodaten: {exc}")
+        return 1
+    sim = Simulator(scenario, args.width, args.height, float(args.fps), args.start_time,
+                    terrain=scene.terrain if scene is not None else None)
     frame = args.frame if args.time is None else int(round(args.time * float(args.fps)))
     state = sim.state(frame)
-    renderer = build_renderer(args, sim)
+    try:
+        renderer = build_renderer(args, sim, scene)
+    except EncoderError as exc:
+        _log(f"Fehler: {exc}")
+        return 1
     try:
         Image.fromarray(renderer.render(state)).save(args.output)
     finally:
