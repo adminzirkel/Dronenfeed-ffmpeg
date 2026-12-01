@@ -55,6 +55,63 @@ dronesim decode rtsp://127.0.0.1/drone --compact
 
 Beenden mit `Strg+C`. FFmpeg wird dabei sauber abgeschlossen.
 
+## Windows
+
+Nicht selbst unter Windows getestet (die Entwicklung lief unter Linux). Der Code ist
+plattformneutral, und die Windows-Besonderheiten sind berücksichtigt (Strg+C, Port-Sperre, Schriftart).
+
+**1. Einmalig installieren** (PowerShell oder Eingabeaufforderung, danach ein *neues* Fenster öffnen):
+
+```powershell
+winget install Python.Python.3.13
+winget install Gyan.FFmpeg
+winget install Git.Git
+```
+
+**2. Projekt holen:**
+
+```powershell
+git clone -b ccr-1bb25868-ux1u6q https://github.com/adminzirkel/Dronenfeed-ffmpeg.git
+cd Dronenfeed-ffmpeg
+```
+
+Alternativ auf GitHub den Branch auswählen, unter *Code → Download ZIP* herunterladen und entpacken.
+
+**3. Starten:** Doppelklick auf **`start-windows.bat`**. Beim ersten Start richtet das Skript die
+Python-Umgebung ein, danach läuft der Feed unter `rtsp://<IP-dieses-PCs>/drone` (Port 554).
+Optionen hängst du einfach an, z. B. `start-windows.bat -s patrol --width 1920 --height 1080`.
+
+Oder von Hand (ohne Aktivieren der venv, das umgeht PowerShell-Skriptsperren):
+
+```powershell
+py -3 -m venv .venv
+.venv\Scripts\python -m pip install -e ".[dev]"
+.venv\Scripts\dronesim stream -o rtsp://0.0.0.0/drone
+.venv\Scripts\python -m pytest -q          # optional: Tests
+```
+
+**4. Firewall:** Beim ersten Start fragt die Windows-Firewall nach, ob Python Netzwerkzugriff
+erhalten soll. Wähle „Zulassen“, mindestens für private Netzwerke. Alternativ in einer
+Administrator-PowerShell:
+
+```powershell
+New-NetFirewallRule -DisplayName "dronesim RTSP" -Direction Inbound -Protocol TCP -LocalPort 554 -Action Allow
+```
+
+Diese Regel öffnet nur TCP 554. Clients sollten dann `-rtsp_transport tcp` verwenden (RTP über UDP
+nutzt zusätzlich wechselnde UDP-Ports).
+
+**5. Ansehen**, am selben PC oder von einem anderen Rechner im Netz. dronesim zeigt beim Start die
+Netzwerkadresse an, sonst hilft `ipconfig`:
+
+```powershell
+ffplay -rtsp_transport tcp rtsp://127.0.0.1/drone
+ffplay -rtsp_transport tcp rtsp://192.168.1.20/drone
+```
+
+Beenden mit **Strg+C**. Unter Windows braucht Port 554 keine Administratorrechte. Ist der Port
+schon belegt (etwa durch eine andere Kamera- oder RTSP-Software), meldet dronesim das.
+
 ## Funktionsweise
 
 ```

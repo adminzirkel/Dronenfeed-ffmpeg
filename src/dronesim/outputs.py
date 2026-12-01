@@ -18,6 +18,19 @@ if TYPE_CHECKING:
     from .sim import FrameState
 
 
+def child_process_kwargs() -> dict:
+    """Popen options that keep Ctrl+C away from ffmpeg child processes.
+
+    A terminal (and the Windows console) sends Ctrl+C to every process attached
+    to it. ffmpeg would then quit on its own while dronesim still writes frames.
+    In their own process group/session they keep running until dronesim closes
+    their input and they finish cleanly.
+    """
+    if sys.platform == "win32":
+        return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+    return {"start_new_session": True}
+
+
 def parse_host_port(spec: str, default_host: str = "127.0.0.1") -> tuple[str, int]:
     """``"host:port"``, ``":port"``, ``"port"`` or ``"[v6]:port"`` -> (host, port)."""
     spec = spec.strip()
@@ -159,7 +172,7 @@ class FFmpegPassthroughOutput(TsOutput):
                "-probesize", "32", "-analyzeduration", "0",
                "-f", "data", "-raw_packet_size", str(7 * TS_PACKET_SIZE), "-i", "pipe:0",
                "-map", "0", "-c", "copy", "-flush_packets", "0", "-f", "data", url]
-        self._proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
+        self._proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, **child_process_kwargs())
 
     def write(self, data: bytes) -> None:
         if self._proc.poll() is not None:

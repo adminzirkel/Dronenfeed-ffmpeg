@@ -17,7 +17,7 @@ from typing import Sequence
 import numpy as np
 
 from .mpegts import KlvInjector
-from .outputs import TsOutput
+from .outputs import TsOutput, child_process_kwargs
 
 
 class EncoderError(RuntimeError):
@@ -128,7 +128,8 @@ class TsEncoder:
         self.settings.ffmpeg = find_ffmpeg(self.settings.ffmpeg)
         vcodec = choose_vcodec(self.settings.ffmpeg, self.settings.vcodec)
         self.command = build_encoder_command(self.settings, self.width, self.height, self.fps, vcodec)
-        self._proc = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self._proc = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                      **child_process_kwargs())
         self._reader = threading.Thread(target=self._read_loop, name="ts-reader", daemon=True)
         self._reader.start()
 
