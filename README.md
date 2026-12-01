@@ -36,9 +36,9 @@ jedes andere Programm per Doppelklick.
 
 ![Die Anwendung Drohnenfeed](docs/anwendung.png)
 
-**1. Projekt herunterladen:** Auf GitHub den Branch auswählen, unter *Code → Download ZIP*
-herunterladen und an einen dauerhaften Ort entpacken, z. B. `Dokumente\Drohnenfeed` bzw.
-`~/Drohnenfeed`. Der Ordner muss bleiben, die Anwendung läuft von dort.
+**1. Herunterladen:** Unter [Releases](https://github.com/adminzirkel/Dronenfeed-ffmpeg/releases/latest)
+die Datei `Drohnenfeed-<Version>.zip` herunterladen und an einen dauerhaften Ort entpacken, z. B.
+`Dokumente\Drohnenfeed` bzw. `~/Drohnenfeed`. Der Ordner muss bleiben, die Anwendung läuft von dort.
 
 **2. Einmalig installieren:**
 
@@ -119,11 +119,12 @@ winget install Git.Git
 **2. Projekt holen:**
 
 ```powershell
-git clone -b ccr-1bb25868-ux1u6q https://github.com/adminzirkel/Dronenfeed-ffmpeg.git
+git clone https://github.com/adminzirkel/Dronenfeed-ffmpeg.git
 cd Dronenfeed-ffmpeg
 ```
 
-Alternativ auf GitHub den Branch auswählen, unter *Code → Download ZIP* herunterladen und entpacken.
+Alternativ unter [Releases](https://github.com/adminzirkel/Dronenfeed-ffmpeg/releases/latest) die ZIP
+herunterladen und entpacken.
 
 **3. Starten:** Doppelklick auf **`start-windows.bat`**. Das startet den Feed ohne Fenster in der
 Eingabeaufforderung. Beim ersten Start richtet das Skript die Python-Umgebung ein, danach läuft der

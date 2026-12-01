@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dronesim"
-version = "0.1.0"
+version = "0.2.0"
 description = "Simulierter Drohnen-Videofeed in Endlosschleife mit MISB ST 0601 KLV-Metadaten (Position, Kamerablickwinkel, Sichtkegel) als MPEG-TS über FFmpeg"
 readme = "README.md"
 requires-python = ">=3.10"
