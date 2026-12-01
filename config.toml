@@ -1,0 +1,59 @@
+# dronebridge - Konfiguration
+#
+# Start:  dronebridge run            (nimmt diese Datei)
+#         dronebridge run -c andere.toml
+#         dronebridge outputs        (zeigt, welche Ausgaben aktiv sind und ihre Adressen)
+#
+# Hinweis: Die Anwendung "Drohnenfeed" speichert ihre Einstellungen in diese Datei und
+# schreibt sie dabei ohne diese Kommentare neu.
+
+[source]
+type = "sim"              # Quelle. Bisher nur "sim" (Simulator); weitere ab Phase 3
+scenario = "havelberg"    # Szenario des Simulators (dronebridge scenarios)
+
+[video]
+width = 1280
+height = 720
+fps = 25.0
+bitrate = "4M"
+hud = true                # Telemetrie ins Bild einblenden
+msaa = 4                  # Kantenglättung der 3D-Szene (0 = aus, schneller ohne Grafikkarte)
+
+[network]
+# Bindeadresse aller Server-Ausgaben (RTSP, SRT-Listener, RTMP-Listener).
+# 0.0.0.0 = alle Netzwerkschnittstellen. Keine Authentifizierung: Zugriff per Firewall begrenzen.
+bind = "0.0.0.0"
+
+[app]
+autostart = true          # Anwendung startet den Feed beim Öffnen
+
+# ---------------------------------------------------------------------------
+# Ausgabe-Module. Jede Ausgabe einzeln mit enabled = true/false schalten.
+# Welche davon SitaWare HQ annimmt, ermittelt der Selbsttest + das Ergebnisblatt.
+# ---------------------------------------------------------------------------
+
+[outputs.rtsp_mp2t]       # RTSP-Server, MPEG-TS mit H.264 und KLV (Metadaten) über RTP
+enabled = true
+port = 554
+path = "/drone"
+
+[outputs.udp_ts_klv]      # MPEG-TS mit H.264 und KLV per UDP (Unicast oder Multicast, z. B. 239.1.1.1:5000)
+enabled = false
+target = "127.0.0.1:5000" # Ziel: IP des Empfängers (SitaWare-Rechner) und Port
+ttl = 1                   # bei Multicast: Anzahl Router-Sprünge
+pkt_size = 1316
+
+[outputs.srt]             # MPEG-TS mit H.264 und KLV über SRT
+enabled = false
+mode = "listener"         # listener = Gegenstelle verbindet sich hierher, caller = wir verbinden uns zu target
+port = 9000               # bei listener
+target = ""               # bei caller: "host:port"
+latency_ms = 200
+
+[outputs.json_udp]        # JSON-Telemetrie je Bild (Position, Lage, Sichtkegel als GeoJSON) per UDP
+enabled = false
+target = "127.0.0.1:6000"
+
+[outputs.klv_udp]         # rohe MISB-ST-0601-KLV-Pakete je Bild per UDP
+enabled = false
+target = "127.0.0.1:6001"

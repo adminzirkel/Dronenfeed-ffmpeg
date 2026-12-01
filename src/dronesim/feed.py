@@ -83,7 +83,9 @@ class Feed:
                 klv = encode_uas_local_set(state.to_st0601())
 
                 behind = self.realtime and (time.monotonic() - (t0 + i * frame_period)) > 2 * frame_period
-                if behind and last_frame is not None:
+                if self.encoder is None:
+                    frame = None  # telemetry-only outputs: no picture needed
+                elif behind and last_frame is not None:
                     frame = last_frame  # keep timestamps aligned with the wall clock, metadata stays exact
                     self.stats.reused_frames += 1
                 else:

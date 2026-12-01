@@ -21,9 +21,11 @@ dev = ["pytest>=7", "moderngl>=5.8"]
 
 [project.scripts]
 dronesim = "dronesim.cli:main"
+dronebridge = "dronesim.cli:main"
 
 [project.gui-scripts]
 dronesim-gui = "dronesim.gui:main"
+dronebridge-gui = "dronesim.gui:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

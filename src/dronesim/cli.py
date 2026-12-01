@@ -8,6 +8,7 @@ import sys
 import threading
 from datetime import datetime, timezone
 from fractions import Fraction
+from pathlib import Path
 
 from . import __version__
 from .encoder import EncoderError, EncoderSettings, TsEncoder, find_tool
@@ -15,6 +16,7 @@ from .feed import Feed
 from .mpegts import KLV_MODES
 from .outputs import (JsonlFileSink, JsonUdpSink, KlvUdpSink, TelemetrySink, is_live_output,
                       open_output, parse_host_port)
+from .config import BridgeConfig, ConfigError
 from .scenario import ScenarioError, load_preset, load_scenario, preset_names
 from .sim import Simulator
 
@@ -162,7 +164,7 @@ def prepare_world(args: argparse.Namespace):
     start, OpenGL missing ...), fall back to the synthetic landscape instead of failing.
     An explicitly chosen scenario is not replaced.
     """
-    explicit = args.scenario is not None
+    explicit = args.scenario is not None and not getattr(args, "scenario_from_config", False)
     scenario = build_scenario(args)
     try:
         scene = load_scene(args, scenario)
@@ -288,6 +290,136 @@ def cmd_stream(args: argparse.Namespace) -> int:
     return 0
 
 
+
+# ---------------------------------------------------------------------------
+# run (dronebridge: output modules from config.toml)
+# ---------------------------------------------------------------------------
+
+
+def configure_args(args: argparse.Namespace, cfg) -> None:
+    """Fill everything the user did not give on the command line from the configuration."""
+    if cfg.source.type != "sim":
+        raise ConfigError(f"Quelle '{cfg.source.type}' ist noch nicht verfügbar (geplant ab Phase 3). "
+                          "In [source] type = \"sim\" verwenden.")
+    if args.scenario is None:
+        args.scenario = cfg.source.scenario
+        args.scenario_from_config = True
+    if args.width is None:
+        args.width = int(cfg.video.width)
+    if args.height is None:
+        args.height = int(cfg.video.height)
+    if args.fps is None:
+        args.fps = parse_fps(str(cfg.video.fps))
+    if args.msaa is None:
+        args.msaa = int(cfg.video.msaa)
+    if not args.no_hud:
+        args.no_hud = not cfg.video.hud
+
+
+def _status_line(hub) -> str:
+    return "@@STATUS " + json.dumps({"modules": [s.to_dict() for s in hub.statuses()]}, ensure_ascii=False)
+
+
+def run_bridge(args: argparse.Namespace, cfg, *, stop: threading.Event, names: list[str] | None = None,
+               status_lines: bool = False, on_ready=None) -> int:
+    """Run the simulator with the configured output modules until ``stop`` is set (or the length is reached)."""
+    from .modules import build_modules
+    from .modules.base import ModuleContext, ModuleHub
+
+    configure_args(args, cfg)
+    try:
+        args.ffmpeg = find_tool(args.ffmpeg)
+        ctx = ModuleContext(bind=cfg.network.bind, ffmpeg=args.ffmpeg, log=_log)
+        modules = build_modules(cfg, ctx, names)
+    except (EncoderError, ValueError) as exc:
+        _log(f"Fehler: {exc}")
+        return 1
+    if not modules:
+        _log("Keine Ausgabe aktiviert. In config.toml bei mindestens einer [outputs.*] enabled = true setzen.")
+        return 1
+    hub = ModuleHub(modules, _log)
+    try:
+        scenario, scene, sim, renderer = prepare_world(args)
+    except ScenarioError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        _log(f"Fehler: {exc}")
+        return 1
+
+    max_frames = args.frames
+    if args.duration is not None:
+        max_frames = int(round(args.duration * float(args.fps)))
+    settings = EncoderSettings(ffmpeg=args.ffmpeg, bitrate=str(cfg.video.bitrate), loglevel=args.ffmpeg_loglevel)
+    encoder = None
+    done = threading.Event()
+    stats = None
+    try:
+        hub.start_all()
+        if hub.needs_video:
+            encoder = TsEncoder(args.width, args.height, args.fps, [hub], settings=settings, klv_mode="sync")
+            encoder.start()
+        _log(f"Szenario '{scenario.name}': {scenario.description}")
+        _log(f"Quelle: Simulator, {args.width}x{args.height} @ {float(args.fps):g} fps, "
+             f"Ausgaben: {', '.join(m.name for m in modules)}")
+        if status_lines:
+            def report() -> None:
+                while not done.wait(2.0):
+                    print(_status_line(hub), file=sys.stderr, flush=True)
+
+            print(_status_line(hub), file=sys.stderr, flush=True)
+            threading.Thread(target=report, name="status", daemon=True).start()
+        if on_ready is not None:
+            on_ready(hub)
+        feed = Feed(sim, renderer, encoder, [hub], realtime=True, max_frames=max_frames,
+                    stats_interval_s=args.stats_interval, stop_event=stop)
+        stats = feed.run()
+    except (EncoderError, OSError, ValueError) as exc:
+        _log(f"Fehler: {exc}")
+        return 1
+    finally:
+        done.set()
+        if encoder is not None:
+            encoder.close()  # also closes the hub (it is the encoder's output)
+        else:
+            hub.close()
+        renderer.close()
+        if status_lines:
+            print(_status_line(hub), file=sys.stderr, flush=True)
+    _log(f"Fertig: {stats.frames} Frames in {stats.elapsed_s:.1f} s")
+    return 0
+
+
+def cmd_run(args: argparse.Namespace) -> int:
+    stop = threading.Event()
+    if args.stop_on_stdin_close:
+        _watch_stdin(stop)
+    try:
+        cfg = BridgeConfig.load(args.config)
+        names = [n.strip() for n in args.only.split(",") if n.strip()] if args.only else None
+        return run_bridge(args, cfg, stop=stop, names=names, status_lines=args.status_lines)
+    except ConfigError as exc:
+        _log(f"Konfiguration: {exc}")
+        return 2
+
+
+def cmd_outputs(args: argparse.Namespace) -> int:
+    from .modules import MODULES, build_modules
+    from .modules.base import ModuleContext
+
+    try:
+        cfg = BridgeConfig.load(args.config)
+    except ConfigError as exc:
+        _log(f"Konfiguration: {exc}")
+        return 2
+    print(f"Konfiguration: {cfg.path}" + ("" if cfg.path and cfg.path.is_file() else " (nicht vorhanden, Standardwerte)"))
+    ctx = ModuleContext(bind=cfg.network.bind)
+    for name, cls in MODULES.items():
+        enabled = bool(cfg.outputs[name].get("enabled"))
+        (module,) = build_modules(cfg, ctx, [name])
+        print(f"  [{'x' if enabled else ' '}] {name:12s} {cls.carries:18s} {', '.join(module.addresses())}")
+    return 0
+
+
 # ---------------------------------------------------------------------------
 # decode / snapshot / scenarios
 # ---------------------------------------------------------------------------
@@ -358,8 +490,9 @@ def cmd_scenarios(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    invoked = Path(sys.argv[0]).stem.lower() if sys.argv and sys.argv[0] else ""
     parser = argparse.ArgumentParser(
-        prog="dronesim",
+        prog="dronebridge" if invoked.startswith("dronebridge") else "dronesim",
         description="Simulierter Drohnen-Videofeed in Endlosschleife mit MISB ST 0601 KLV-Metadaten "
                     "(Position, Kamerablickwinkel, Sichtkegel) als MPEG-TS über FFmpeg.",
     )
@@ -402,6 +535,27 @@ def build_parser() -> argparse.ArgumentParser:
                    help="Zusätzliches FFmpeg-Ausgabeargument (mehrfach), z. B. --ffmpeg-arg=-pcr_period --ffmpeg-arg=20")
     e.add_argument("--ffmpeg-loglevel", default="warning", help="FFmpeg-Loglevel (Standard: warning)")
     p.set_defaults(func=cmd_stream)
+
+    p = sub.add_parser("run", help="Feed mit den in config.toml aktivierten Ausgabe-Modulen starten (dronebridge)")
+    p.add_argument("-c", "--config", help="Konfigurationsdatei (Standard: config.toml im Programmordner)")
+    p.add_argument("--only", metavar="NAMEN", help="nur diese Ausgaben (Komma-Liste), unabhängig von enabled")
+    _scenario_args(p)
+    _render_args(p)
+    p.set_defaults(width=None, height=None, fps=None, msaa=None)
+    g = p.add_argument_group("Laufzeit")
+    lim = g.add_mutually_exclusive_group()
+    lim.add_argument("--duration", type=float, help="Laufzeit in Sekunden (Standard: endlos)")
+    lim.add_argument("--frames", type=int, help="Anzahl Frames")
+    g.add_argument("--ffmpeg", default="ffmpeg", help="Pfad zu ffmpeg")
+    g.add_argument("--ffmpeg-loglevel", default="warning", help="FFmpeg-Loglevel (Standard: warning)")
+    g.add_argument("--stats-interval", type=float, default=30.0, help="Statusmeldung alle N Sekunden")
+    g.add_argument("--stop-on-stdin-close", action="store_true", help=argparse.SUPPRESS)
+    g.add_argument("--status-lines", action="store_true", help=argparse.SUPPRESS)
+    p.set_defaults(func=cmd_run)
+
+    p = sub.add_parser("outputs", help="Ausgabe-Module und ihre Adressen laut config.toml anzeigen")
+    p.add_argument("-c", "--config", help="Konfigurationsdatei")
+    p.set_defaults(func=cmd_outputs)
 
     p = sub.add_parser("decode", help="KLV-Metadaten aus einem Stream lesen (Datei, udp://, srt:// ...)")
     p.add_argument("input", help="TS-Datei, udp://HOST:PORT oder jede FFmpeg-Eingabe")
