@@ -88,12 +88,20 @@ Unter Linux Mint steht „Im Terminal ausführen“ nicht zur Auswahl? Dann Rech
 **3. Starten:** „Drohnenfeed“ im Startmenü oder auf dem Desktop öffnen. Der Feed (Szenario
 Havelberger Dom) startet automatisch. Im Fenster siehst du:
 
-- **Stream:** die Adresse für andere Programme, z. B. `rtsp://192.168.2.36/drone`, mit „Kopieren“-Knopf.
-- **Status:** läuft oder gestoppt, und wie viele Zuschauer verbunden sind.
+- **Status:** läuft oder gestoppt, und wie viele Gegenstellen verbunden sind.
+- **Szenario, Auflösung, Telemetrie einblenden, beim Öffnen starten.**
+- **Ausgaben:** je Ausgabeweg ein Häkchen (aktiv/aus), die Adresse für andere Programme mit
+  „Kopieren“-Knopf und der Status (läuft, bereit/wartet, Fehler). Häkchen lassen sich nur ändern,
+  solange der Feed gestoppt ist. Sie gelten beim nächsten Start.
 - **Start / Stopp / Vorschau:** Die Vorschau öffnet den Stream in einem kleinen Player (ffplay).
-- **Szenario, Auflösung, Port, Telemetrie einblenden, automatisch starten.** Die Einstellungen
-  bleiben gespeichert.
+- **Selbsttest:** prüft die Ausgaben mit Häkchen auf eigenen Testadressen (stört den laufenden Feed
+  nicht) und schreibt das Ergebnisblatt `selftest-ergebnis.md`. **Ergebnisblatt öffnen** zeigt es an.
+- **config.toml öffnen:** weitere Einstellungen, z. B. die Ziel-IP für UDP/CoT (IP des
+  SitaWare-Rechners), Ports, Multicast. Danach die Anwendung neu starten.
 - **Protokoll:** Meldungen des Feeds, z. B. beim ersten Start „Lade Geodaten …“ (etwa 1 Minute).
+
+Alle Einstellungen stehen in `config.toml` im Programmordner. Die Anwendung ändert dort nur einzelne
+Werte, Kommentare bleiben erhalten.
 
 Fenster schließen beendet den Feed. Beim ersten Start unter Windows fragt die Firewall nach:
 „Zugriff zulassen“ wählen, damit andere Rechner den Stream erreichen. Ohne Internet beim allerersten
@@ -588,7 +596,7 @@ Tkinter brauchen, werden ohne diese übersprungen.
 ```
 src/dronesim/
   cli.py         Kommandozeile (stream, decode, snapshot, scenarios, gui)
-  gui.py         Desktop-Anwendung „Drohnenfeed“ (Tkinter): Start/Stopp, Adresse, Vorschau, Protokoll
+  gui.py         Desktop-Anwendung „Drohnenfeed“ (Tkinter): Ausgaben wählen, Start/Stopp, Status, Selbsttest
   scenario.py    Szenario-Datenmodell, TOML-Laden, Presets (scenarios/*.toml)
   trajectory.py  geschlossene Flugbahnen: Kreis, Acht, Wegpunkte (Catmull-Rom, konstante Geschwindigkeit)
   sim.py         Zustand pro Frame: Position, Fluglage, Gimbal, Sichtkegel, Footprint, ST-0601/JSON-Export
@@ -606,13 +614,18 @@ src/dronesim/
   mpegts.py      KLV-Injector (ST 1402) und TS-Demuxer
   encoder.py     FFmpeg-Prozess und Datenfluss
   outputs.py     UDP/Datei/stdout/RTSP/FFmpeg-Ausgaben, Telemetrie-Senken
-  rtsp.py        eingebauter RTSP-Server (MP2T über RTP, TCP/UDP, mehrere Clients)
+  rtsp.py        eingebauter RTSP-Server (MP2T oder H.264 über RTP, TCP/UDP, mehrere Clients)
+  config.py      config.toml lesen, prüfen, einzelne Werte speichern (Kommentare bleiben)
+  modules/       Ausgabe-Module (dronebridge): RTSP, UDP, SRT, RTMP, CoT, JSON, KLV
+  selftest.py    dronebridge selftest: Ausgaben prüfen, Ergebnisblatt schreiben
   feed.py        Echtzeit-Schleife
   decode.py      KLV aus Datei/UDP/beliebiger FFmpeg-Eingabe lesen
   assets/        Programmsymbol (PNG/ICO)
 tests/           pytest-Suite
 install-windows.bat, tools/install-windows.ps1   Installation unter Windows 10/11
 install-linux.sh                                 Installation unter Linux Mint/Ubuntu
+config.toml                                      Einstellungen von dronebridge und der Anwendung
+docs/                                            Ausgaben, Phasenstand, offene Punkte, Lizenzen
 start-windows.bat                                Feed ohne Fenster starten (Kommandozeile)
 tools/make_icon.py                               erzeugt das Programmsymbol
 ```

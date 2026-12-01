@@ -285,3 +285,47 @@ def test_run_rejects_unknown_source(tmp_path, capsys):
 def test_entry_point_names():
     text = (Path(project_root()) / "pyproject.toml").read_text()
     assert 'dronebridge = "dronesim.cli:main"' in text and 'dronebridge-gui = "dronesim.gui:main"' in text
+
+
+# -- saving single values (used by the app) ----------------------------------------------
+
+
+def test_update_toml_text_keeps_comments_and_layout():
+    from dronesim.config import update_toml_text
+
+    text = textwrap.dedent("""\
+        # head comment
+        [video]
+        width = 1280   # Breite
+        hud = true
+
+        [outputs.cot]
+        enabled = false           # an/aus
+        callsign = "A # B"        # Name mit #
+    """)
+    new = update_toml_text(text, {"video": {"width": 960, "msaa": 0}, "outputs.cot": {"enabled": True},
+                                  "outputs.srt": {"enabled": True}})
+    assert new.startswith("# head comment\n[video]\nwidth = 960    # Breite\nhud = true\nmsaa = 0\n\n[outputs.cot]")
+    assert "enabled = true            # an/aus" in new and 'callsign = "A # B"        # Name mit #' in new
+    assert new.rstrip().endswith("[outputs.srt]\nenabled = true")
+
+
+def test_update_file_validates_and_applies(tmp_path):
+    import shutil
+
+    path = tmp_path / "config.toml"
+    shutil.copy(project_root() / "config.toml", path)
+    cfg = BridgeConfig.load(path)
+    cfg.update_file({"outputs.cot": {"enabled": True}, "source": {"scenario": "orbit"}})
+    assert cfg.outputs["cot"]["enabled"] and cfg.source.scenario == "orbit"
+    again = BridgeConfig.load(path)
+    assert again.outputs == cfg.outputs and again.source.scenario == "orbit"
+    assert path.read_text(encoding="utf-8").count("#") > 40, "comments kept"
+    before = path.read_text(encoding="utf-8")
+    with pytest.raises(ConfigError):
+        cfg.update_file({"video": {"fps": 0}})
+    assert path.read_text(encoding="utf-8") == before and cfg.video.fps == 25.0, "invalid values change nothing"
+    fresh = BridgeConfig.default()
+    fresh.path = tmp_path / "neu.toml"
+    fresh.update_file({"outputs.srt": {"enabled": True}})
+    assert BridgeConfig.load(tmp_path / "neu.toml").enabled_outputs() == ["rtsp_mp2t", "srt"]

@@ -10,3 +10,6 @@ dist/
 !src/**/*.ts
 *.jsonl
 snapshot.png
+
+# Ergebnisblatt des Selbsttests (je Rechner)
+selftest-ergebnis.md

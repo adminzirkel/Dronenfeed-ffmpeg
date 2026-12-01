@@ -3,9 +3,10 @@
 # Start:  dronebridge run            (nimmt diese Datei)
 #         dronebridge run -c andere.toml
 #         dronebridge outputs        (zeigt, welche Ausgaben aktiv sind und ihre Adressen)
+#         dronebridge selftest       (prüft die aktiven Ausgaben, schreibt selftest-ergebnis.md)
 #
-# Hinweis: Die Anwendung "Drohnenfeed" speichert ihre Einstellungen in diese Datei und
-# schreibt sie dabei ohne diese Kommentare neu.
+# Die Anwendung "Drohnenfeed" ändert hier einzelne Werte (Häkchen, Szenario, Auflösung);
+# Kommentare und alle anderen Einträge bleiben erhalten.
 
 [source]
 type = "sim"              # Quelle. Bisher nur "sim" (Simulator); weitere ab Phase 3

@@ -111,3 +111,36 @@ def test_selftest_all_modules_green(tmp_path):
     assert "synchron (ST 1402)" in text and "KLV-PTS = Video-PTS" in text
     assert "FEHLER" not in text
     assert f"Ergebnisblatt: {out}" in proc.stdout
+
+
+def test_pts_check_ignores_capture_edges_but_catches_mismatch(tmp_path):
+    from dronesim.mpegts import _pes, build_klv_pes, encode_timestamp, packetize, psi_section
+    from dronesim.mpegts import metadata_descriptor, metadata_std_descriptor
+    from dronesim.selftest import analyze_ts
+
+    def ts(klv_pts, video_pts):
+        pat = psi_section(0x00, 1, (1).to_bytes(2, "big") + (0xF000 | 0x1000).to_bytes(2, "big"))
+        desc = metadata_descriptor() + metadata_std_descriptor()
+        es = bytes([0x1B, 0xE1, 0x00, 0xF0, 0x00, 0x15, 0xE1, 0x01, 0xF0 | (len(desc) >> 8), len(desc) & 0xFF]) + desc
+        pmt = psi_section(0x02, 1, bytes([0xE1, 0x00, 0xF0, 0x00]) + es)
+        out, _ = packetize(0, b"\x00" + pat, 0)
+        out += packetize(0x1000, b"\x00" + pmt, 0)[0]
+        cv = ck = 0
+        from dronesim.klv import encode_uas_local_set
+
+        klv = encode_uas_local_set({"precision_time_stamp": 1, "sensor_latitude": 52.5, "sensor_longitude": 12.0})
+        for k in klv_pts:
+            more, ck = packetize(0x101, build_klv_pes(klv, k), ck)
+            out += more
+        for v in video_pts:
+            more, cv = packetize(0x100, _pes(0xE0, encode_timestamp(v), 0x80, b"\x00\x00\x01\x09\xf0"), cv)
+            out += more
+        return out
+
+    frames = [90_000 + 3600 * i for i in range(10)]
+    edge = analyze_ts(ts(frames + [frames[-1] + 3600], frames), None, tmp_path, "a")
+    check = next(c for c in edge if c.label == "PTS gleich")
+    assert check.ok and "1 am Rand" in check.detail
+    wrong = analyze_ts(ts(frames[:5] + [frames[5] + 1] + frames[6:], frames), None, tmp_path, "b")
+    check = next(c for c in wrong if c.label == "PTS gleich")
+    assert check.ok is False and check.detail.startswith("9 von 10")

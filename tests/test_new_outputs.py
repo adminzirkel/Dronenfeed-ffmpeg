@@ -362,35 +362,41 @@ def _read_events(sock, count, timeout=10):
 
 
 def test_cot_tcp_client_reconnects():
+    import re
+
     srv = socket.create_server(("127.0.0.1", 0))
     port = srv.getsockname()[1]
     mod = _cot_module(transport="tcp", target=f"127.0.0.1:{port}", rate_hz=50.0)
     mod.start()
     st = _state()
     srv.settimeout(10)
-    for round_ in range(2):  # second round: the receiver went away and comes back
-        conn, _ = srv.accept()
-        deadline = time.time() + 10
-        docs = []
-        while len(docs) < 3 and time.time() < deadline:
-            mod.send_sample(st, b"")
-            time.sleep(0.03)
+    try:
+        for round_ in range(2):  # second round: the receiver went away and comes back
+            conn, _ = srv.accept()
             conn.settimeout(0.05)
-            try:
-                docs += _read_events(conn, 1, timeout=0.2)
-            except socket.timeout:
-                pass
-        assert len(docs) >= 3, round_
-        assert _parse(docs[:1])[0].get("uid").startswith("dronebridge-uav-1")
-        assert mod.state == "läuft"
-        conn.close()
-        # the sender notices the closed connection with the next messages and connects again
-        # (the listening socket still accepts, so the new connection waits in its backlog)
-        for _ in range(20):
-            mod.send_sample(st, b"")
-            time.sleep(0.03)
-    mod.stop()
-    srv.close()
+            buf = b""
+            docs = []
+            deadline = time.time() + 10
+            while len(docs) < 3 and time.time() < deadline:
+                mod.send_sample(st, b"")
+                time.sleep(0.03)
+                try:
+                    buf += conn.recv(65536)
+                except socket.timeout:
+                    pass
+                docs = re.findall(rb"<\?xml.*?</event>", buf, re.S)  # complete messages only
+            assert len(docs) >= 3, round_
+            assert all(e.get("uid").startswith("dronebridge-uav-1") for e in _parse(docs))
+            assert _wait(lambda: (mod.send_sample(st, b""), time.sleep(0.02), mod.state == "läuft")[2], 5), mod.detail
+            conn.close()
+            # the sender notices the closed connection with the next messages and connects again
+            # (the listening socket still accepts, so the new connection waits in its backlog)
+            for _ in range(20):
+                mod.send_sample(st, b"")
+                time.sleep(0.03)
+    finally:
+        mod.stop()
+        srv.close()
 
 
 def test_cot_tcp_listen():

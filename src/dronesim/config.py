@@ -144,6 +144,32 @@ class BridgeConfig:
             lines.append("")
         return "\n".join(lines)
 
+    def update_file(self, changes: dict[str, dict[str, Any]], path: str | Path | None = None) -> Path:
+        """Apply ``changes`` ({"video": {"width": 960}, "outputs.cot": {"enabled": True}}) to this object
+        and to the file, keeping the comments of the file. Writes a full file if there is none."""
+        trial = BridgeConfig.from_dict(json.loads(json.dumps(self._as_dict())), self.path)
+        for sec, kv in changes.items():
+            if sec.startswith("outputs."):
+                trial.outputs[sec.split(".", 1)[1]].update(kv)
+            else:
+                for k, v in kv.items():
+                    setattr(getattr(trial, sec), k, v)
+        trial.validate()
+        p = Path(path or self.path or default_config_path())
+        if p.is_file():
+            text = update_toml_text(p.read_text(encoding="utf-8"), changes)
+            BridgeConfig.from_dict(tomllib.loads(text), p)  # never write a file we cannot read back
+            p.write_text(text, encoding="utf-8")
+        else:
+            trial.save(p)
+        self.source, self.video, self.network, self.app, self.outputs = (
+            trial.source, trial.video, trial.network, trial.app, trial.outputs)
+        self.path = p
+        return p
+
+    def _as_dict(self) -> dict[str, Any]:
+        return {**{k: asdict(getattr(self, k)) for k in self.SECTIONS}, "outputs": self.outputs}
+
     def save(self, path: str | Path | None = None) -> Path:
         p = Path(path or self.path or default_config_path())
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -152,6 +178,73 @@ class BridgeConfig:
         tmp.replace(p)
         self.path = p
         return p
+
+
+def _split_comment(rest: str) -> tuple[str, str]:
+    """``value  # comment`` -> (value, "  # comment"), ignoring ``#`` inside strings."""
+    quote = None
+    i = 0
+    while i < len(rest):
+        ch = rest[i]
+        if quote:
+            if ch == "\\" and quote == '"':
+                i += 1
+            elif ch == quote:
+                quote = None
+        elif ch in "\"'":
+            quote = ch
+        elif ch == "#":
+            value = rest[:i].rstrip()
+            return value, rest[len(value):]
+        i += 1
+    return rest.rstrip(), ""
+
+
+def update_toml_text(text: str, changes: dict[str, dict[str, Any]]) -> str:
+    """Change single values in a TOML text and keep everything else (comments, order, layout).
+
+    ``changes`` maps a table name (``"video"``, ``"outputs.cot"``) to ``{key: value}``. Missing keys
+    are appended to their table, missing tables at the end of the file.
+    """
+    import re
+
+    pending = {sec: dict(kv) for sec, kv in changes.items() if kv}
+    out: list[str] = []
+    section = ""
+    header = re.compile(r"^\s*\[([^\[\]]+)\]")
+    assign = re.compile(r"^(\s*)([A-Za-z0-9_-]+)(\s*=\s*)(.*)$")
+
+    def flush(sec: str) -> None:
+        rest = pending.pop(sec, None)
+        if not rest:
+            return
+        tail = []
+        while out and not out[-1].strip():  # insert before the blank lines that end the table
+            tail.append(out.pop())
+        out.extend(f"{k} = {_toml_value(v)}" for k, v in rest.items())
+        out.extend(reversed(tail))
+
+    for line in text.splitlines():
+        m = header.match(line)
+        if m:
+            flush(section)
+            section = m.group(1).strip()
+            out.append(line)
+            continue
+        m = assign.match(line)
+        if m and m.group(2) in pending.get(section, {}):
+            value, comment = _split_comment(m.group(4))
+            new = _toml_value(pending[section].pop(m.group(2)))
+            if comment.startswith(" ") and len(new) != len(value):  # keep comments aligned where possible
+                comment = " " * max(1, len(comment) - len(comment.lstrip()) + len(value) - len(new)) + comment.lstrip()
+            out.append(f"{m.group(1)}{m.group(2)}{m.group(3)}{new}{comment}")
+            continue
+        out.append(line)
+    flush(section)
+    for sec, rest in pending.items():
+        if rest:
+            out += ["", f"[{sec}]", *(f"{k} = {_toml_value(v)}" for k, v in rest.items())]
+    return "\n".join(out) + "\n"
 
 
 def _toml_value(v: Any) -> str:

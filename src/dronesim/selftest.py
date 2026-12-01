@@ -227,10 +227,19 @@ def analyze_ts(data: bytes, ffmpeg: str | None, tmpdir: Path, name: str, *, klv_
     checks.append(Check("KLV", valid > 0 and valid == total,
                         f"{valid} von {total} Paketen gültig (ST 0601, Prüfsumme), "
                         + ("synchron (ST 1402)" if sync else "asynchron" if klv_pes else "kein KLV-Strom")))
-    video_pts = {p.pts for p in video}
-    matched = sum(1 for p in klv_pes if p.pts in video_pts)
-    checks.append(Check("PTS gleich", bool(klv_pes) and matched == len(klv_pes),
-                        f"{matched} von {len(klv_pes)} KLV-PTS = Video-PTS"))
+    video_pts = {p.pts for p in video if p.pts is not None}
+    # A capture starts and ends at arbitrary points: a KLV packet right at the edge may belong to a
+    # video frame that was cut off. Only KLV inside the captured video time range is judged.
+    if video_pts:
+        lo, hi = min(video_pts), max(video_pts)
+        inner = [p for p in klv_pes if p.pts is not None and lo <= p.pts <= hi]
+    else:
+        inner = []
+    edge = len(klv_pes) - len(inner)
+    matched = sum(1 for p in inner if p.pts in video_pts)
+    checks.append(Check("PTS gleich", bool(inner) and matched == len(inner),
+                        f"{matched} von {len(inner)} KLV-PTS = Video-PTS"
+                        + (f" ({edge} am Rand der Aufnahme nicht gewertet)" if edge else "")))
     if first is not None:
         lat, lon = first.get("sensor_latitude"), first.get("sensor_longitude")
         checks.append(Check("Position", _plausible(lat, lon),
