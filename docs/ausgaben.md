@@ -13,6 +13,40 @@ dronebridge run -c test.toml   # andere Konfigurationsdatei
 
 `dronebridge` und `dronesim` sind dasselbe Programm (`python -m dronesim …` geht auch).
 
+## Selbsttest und Ergebnisblatt
+
+```
+dronebridge selftest              # prüft die in config.toml aktivierten Ausgaben
+dronebridge selftest --all        # prüft alle Ausgabe-Module
+dronebridge selftest --only rtsp_mp2t,cot
+```
+
+Der Selbsttest startet die gewählten Ausgaben **gleichzeitig**, jede auf einer eigenen Adresse auf
+diesem Rechner (127.0.0.1, freie Ports). So stört er keine laufende Instanz und braucht kein
+Netzwerk. Dann prüft er jede Ausgabe als Empfänger:
+
+| Prüfung | Wie |
+|---|---|
+| Verbindung | ffprobe bzw. eigener Empfänger (RTSP, SRT, RTMP, UDP, TCP) |
+| Video | empfangenes Video mit FFmpeg dekodiert, Anzahl Bilder |
+| KLV | jedes ST-0601-Paket dekodiert, Prüfsumme, synchron (ST 1402) oder asynchron |
+| PTS gleich | jedes KLV-Paket hat den Zeitstempel eines Videobildes |
+| Position | Position aus KLV/CoT/JSON plausibel; bei CoT auch Sensor, Sichtfeld-Polygon, Bildmitte |
+
+Ergebnis ist das **Ergebnisblatt** `selftest-ergebnis.md` (neben `config.toml`, anderer Ort mit
+`-o`). Teil 1 enthält den automatischen Test. Teil 2 ist eine Tabelle mit den Adressen aus
+`config.toml` und leeren Spalten „In SitaWare HQ getestet: Bild? / Position auf Karte? /
+Bemerkung“. Die füllt der Nutzer beim Test in SitaWare HQ von Hand aus. Rückgabewert: 0 = alles in
+Ordnung, 1 = mindestens eine Ausgabe fehlerhaft.
+
+Für den Test lassen sich Szenario und Bildgröße ändern, ohne `config.toml` zu ändern:
+`-s orbit`, `--width 640 --height 360`, `--msaa 0`. `--seconds` legt die Prüfdauer je Ausgabe fest
+(Standard 5). Das Szenario `havelberg` lädt beim ersten Start Geodaten; dafür wartet der
+Selbsttest bis zu 180 s (`--ready-timeout`).
+
+Wichtig: Der Selbsttest prüft nur, dass dronebridge technisch korrekt sendet. Ob SitaWare HQ die
+Ausgabe annimmt, zeigt erst Teil 2 des Ergebnisblatts.
+
 ## Übersicht
 
 | Name | Transport | Inhalt | Standard-Adresse | Richtung |

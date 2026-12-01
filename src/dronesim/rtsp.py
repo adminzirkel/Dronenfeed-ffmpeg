@@ -330,15 +330,16 @@ class _Connection(threading.Thread):
             self._respond(454, cseq)
             return
         rtp_time = self.server.rtp_time()
-        session.play()
         track = url.split("?")[0].rstrip("/")
         if not track.endswith("trackID=0"):
             track += "/trackID=0"
+        # answer first, then start sending: no RTP data may arrive before the PLAY response
         self._respond(200, cseq, {
             "Session": f"{session.id};timeout={SESSION_TIMEOUT_S}",
             "Range": "npt=0.000-",
             "RTP-Info": f"url={track};seq={session.seq};rtptime={rtp_time}",
         })
+        session.play()
         self.server.log(f"RTSP: Client {self.peer} spielt ab ({session.transport.upper()})")
 
     def _pause(self, url: str, cseq, h) -> None:

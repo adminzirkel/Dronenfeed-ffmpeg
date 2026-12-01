@@ -316,8 +316,9 @@ def configure_args(args: argparse.Namespace, cfg) -> None:
         args.no_hud = not cfg.video.hud
 
 
-def _status_line(hub) -> str:
-    return "@@STATUS " + json.dumps({"modules": [s.to_dict() for s in hub.statuses()]}, ensure_ascii=False)
+def _status_line(hub, frames: int = 0) -> str:
+    return "@@STATUS " + json.dumps({"frames": frames, "modules": [s.to_dict() for s in hub.statuses()]},
+                                    ensure_ascii=False)
 
 
 def run_bridge(args: argparse.Namespace, cfg, *, stop: threading.Event, names: list[str] | None = None,
@@ -353,6 +354,11 @@ def run_bridge(args: argparse.Namespace, cfg, *, stop: threading.Event, names: l
     encoder = None
     done = threading.Event()
     stats = None
+    feed_box: list[Feed] = []
+
+    def frames() -> int:
+        return feed_box[0].stats.frames if feed_box else 0
+
     try:
         hub.start_all()
         if hub.needs_video:
@@ -364,7 +370,7 @@ def run_bridge(args: argparse.Namespace, cfg, *, stop: threading.Event, names: l
         if status_lines:
             def report() -> None:
                 while not done.wait(2.0):
-                    print(_status_line(hub), file=sys.stderr, flush=True)
+                    print(_status_line(hub, frames()), file=sys.stderr, flush=True)
 
             print(_status_line(hub), file=sys.stderr, flush=True)
             threading.Thread(target=report, name="status", daemon=True).start()
@@ -372,6 +378,7 @@ def run_bridge(args: argparse.Namespace, cfg, *, stop: threading.Event, names: l
             on_ready(hub)
         feed = Feed(sim, renderer, encoder, [hub], realtime=True, max_frames=max_frames,
                     stats_interval_s=args.stats_interval, stop_event=stop)
+        feed_box.append(feed)
         stats = feed.run()
     except (EncoderError, OSError, ValueError) as exc:
         _log(f"Fehler: {exc}")
@@ -384,7 +391,7 @@ def run_bridge(args: argparse.Namespace, cfg, *, stop: threading.Event, names: l
             hub.close()
         renderer.close()
         if status_lines:
-            print(_status_line(hub), file=sys.stderr, flush=True)
+            print(_status_line(hub, frames()), file=sys.stderr, flush=True)
     _log(f"Fertig: {stats.frames} Frames in {stats.elapsed_s:.1f} s")
     return 0
 
@@ -400,6 +407,54 @@ def cmd_run(args: argparse.Namespace) -> int:
     except ConfigError as exc:
         _log(f"Konfiguration: {exc}")
         return 2
+
+
+def cmd_selftest(args: argparse.Namespace) -> int:
+    from .modules import MODULES
+    from .selftest import default_result_path, run_selftest, summary, write_report
+
+    try:
+        cfg = BridgeConfig.load(args.config)
+    except ConfigError as exc:
+        _log(f"Konfiguration: {exc}")
+        return 2
+    if args.only:
+        names = [n.strip() for n in args.only.split(",") if n.strip()]
+    elif args.all:
+        names = list(MODULES)
+    else:
+        names = cfg.enabled_outputs()
+    unknown = [n for n in names if n not in MODULES]
+    if unknown:
+        _log(f"Unbekannte Ausgabe: {', '.join(unknown)} (verfügbar: {', '.join(MODULES)})")
+        return 2
+    if not names:
+        _log("Keine Ausgabe aktiviert. In config.toml enabled = true setzen, oder --all / --only verwenden.")
+        return 1
+    # test-only overrides (config.toml is not changed)
+    if args.scenario:
+        cfg.source.scenario = args.scenario
+    for key in ("width", "height", "fps", "msaa"):
+        if getattr(args, key) is not None:
+            setattr(cfg.video, key, getattr(args, key))
+    run_args = ["--ffmpeg", args.ffmpeg]
+    if args.texture_size:
+        run_args += ["--texture-size", str(args.texture_size)]
+    if args.threads:
+        run_args += ["--threads", str(args.threads)]
+    _log(f"Selbsttest: {', '.join(names)} (je {args.seconds:g} s, Szenario {cfg.source.scenario})")
+    ffprobe = "ffprobe"
+    ff = Path(args.ffmpeg)
+    if ff.parent != Path(".") and (cand := ff.with_name(ff.name.replace("ffmpeg", "ffprobe"))).is_file():
+        ffprobe = str(cand)
+    report = run_selftest(cfg, names, seconds=args.seconds, run_args=run_args, log=_log,
+                          ready_timeout=args.ready_timeout, ffmpeg=args.ffmpeg, ffprobe=ffprobe)
+    path = write_report(report, Path(args.output) if args.output else default_result_path(cfg))
+    if report.error:
+        print(f"Selbsttest abgebrochen: {report.error}")
+    print(summary(report))
+    print(f"Ergebnisblatt: {path}")
+    return 0 if report.ok else 1
 
 
 def cmd_outputs(args: argparse.Namespace) -> int:
@@ -552,6 +607,25 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--stop-on-stdin-close", action="store_true", help=argparse.SUPPRESS)
     g.add_argument("--status-lines", action="store_true", help=argparse.SUPPRESS)
     p.set_defaults(func=cmd_run)
+
+    p = sub.add_parser("selftest", help="Ausgaben gleichzeitig starten, technisch prüfen und Ergebnisblatt schreiben")
+    p.add_argument("-c", "--config", help="Konfigurationsdatei (Standard: config.toml im Programmordner)")
+    which = p.add_mutually_exclusive_group()
+    which.add_argument("--all", action="store_true", help="alle Ausgabe-Module prüfen (Standard: die aktivierten)")
+    which.add_argument("--only", metavar="NAMEN", help="nur diese Ausgaben (Komma-Liste)")
+    p.add_argument("--seconds", type=float, default=5.0, help="Prüfdauer je Ausgabe in s (Standard: 5)")
+    p.add_argument("-o", "--output", help="Ergebnisblatt (Standard: selftest-ergebnis.md neben config.toml)")
+    p.add_argument("-s", "--scenario", help="Szenario nur für den Test (Standard: aus config.toml)")
+    p.add_argument("--width", type=int, help="Bildbreite nur für den Test")
+    p.add_argument("--height", type=int, help="Bildhöhe nur für den Test")
+    p.add_argument("--fps", type=float, help="Bildrate nur für den Test")
+    p.add_argument("--msaa", type=int, help="Kantenglättung nur für den Test (0 = aus)")
+    p.add_argument("--texture-size", type=int, help=argparse.SUPPRESS)
+    p.add_argument("--threads", type=int, help=argparse.SUPPRESS)
+    p.add_argument("--ffmpeg", default="ffmpeg", help="Pfad zu ffmpeg (ffprobe wird daneben gesucht)")
+    p.add_argument("--ready-timeout", type=float, default=180.0,
+                   help="so lange auf den Start warten (s, Standard: 180; havelberg lädt beim ersten Mal Geodaten)")
+    p.set_defaults(func=cmd_selftest)
 
     p = sub.add_parser("outputs", help="Ausgabe-Module und ihre Adressen laut config.toml anzeigen")
     p.add_argument("-c", "--config", help="Konfigurationsdatei")

@@ -47,9 +47,15 @@ parallel laufen. Quelle ist vorerst der Simulator.
 | `json_udp` / `klv_udp` | Telemetrie als JSON bzw. rohes KLV per UDP | `udp://<Ziel>:6000` / `:6001` |
 
 ```
-dronebridge outputs     # aktive Ausgaben und Adressen
-dronebridge run         # startet alle aktiven Ausgaben laut config.toml
+dronebridge outputs          # aktive Ausgaben und Adressen
+dronebridge run              # startet alle aktiven Ausgaben laut config.toml
+dronebridge selftest --all   # alle Ausgaben gleichzeitig starten, prüfen, Ergebnisblatt schreiben
 ```
+
+Der Selbsttest prüft jede Ausgabe als Empfänger (Video dekodierbar, KLV gültig, KLV-Zeitstempel =
+Video-Zeitstempel, Position plausibel) und schreibt `selftest-ergebnis.md`. Darin sind leere Spalten
+für den Test in SitaWare HQ („Bild? / Position auf Karte? / Bemerkung“), die von Hand ausgefüllt
+werden.
 
 Keine Ausgabe hat eine Anmeldung: Zugriff per Firewall begrenzen. Einzelheiten zu jedem Modul, zu
 Ports und zum Empfang mit ffplay/VLC: [docs/ausgaben.md](docs/ausgaben.md). Offene Fragen:
