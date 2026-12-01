@@ -28,7 +28,49 @@ GStreamer, eigene Software).
 
 ![Szenario orbit: synthetische Landschaft mit HUD und Minikarte (Sichtkegel in Cyan)](docs/beispiel_orbit.jpg)
 
-## Schnellstart
+## Als Anwendung starten (ohne Befehle)
+
+Für Windows 11 und Linux Mint gibt es ein Installationsskript, das alles einrichtet und die
+Anwendung **„Drohnenfeed“** ins Startmenü und auf den Desktop legt. Danach startet man den Feed wie
+jedes andere Programm per Doppelklick.
+
+![Die Anwendung Drohnenfeed](docs/anwendung.png)
+
+**1. Projekt herunterladen:** Auf GitHub den Branch auswählen, unter *Code → Download ZIP*
+herunterladen und an einen dauerhaften Ort entpacken, z. B. `Dokumente\Drohnenfeed` bzw.
+`~/Drohnenfeed`. Der Ordner muss bleiben, die Anwendung läuft von dort.
+
+**2. Einmalig installieren:**
+
+| | Windows 11 | Linux Mint |
+|---|---|---|
+| Starten | Doppelklick auf **`install-windows.bat`** | Doppelklick auf **`install-linux.sh`** und **„Im Terminal ausführen“** wählen |
+| Was passiert | installiert bei Bedarf Python und FFmpeg (über winget), richtet die Python-Umgebung ein | installiert bei Bedarf `ffmpeg`, `python3-venv` und `python3-tk` (fragt dein Passwort ab), richtet die Python-Umgebung ein |
+| Port 554 | ohne Zusatzschritt | wird nur für die Drohnenfeed-Umgebung freigegeben (eigene Kopie des Python-Interpreters, `setcap`) |
+| Ergebnis | „Drohnenfeed“ im Startmenü und auf dem Desktop | „Drohnenfeed“ im Startmenü (Multimedia) und auf dem Schreibtisch |
+
+Unter Linux Mint steht „Im Terminal ausführen“ nicht zur Auswahl? Dann Rechtsklick auf die Datei →
+*Eigenschaften* → *Zugriffsrechte* → „Der Datei erlauben, sie als Programm auszuführen“.
+
+**3. Starten:** „Drohnenfeed“ im Startmenü oder auf dem Desktop öffnen. Der Feed (Szenario
+Havelberger Dom) startet automatisch. Im Fenster siehst du:
+
+- **Stream:** die Adresse für andere Programme, z. B. `rtsp://192.168.2.36/drone`, mit „Kopieren“-Knopf.
+- **Status:** läuft oder gestoppt, und wie viele Zuschauer verbunden sind.
+- **Start / Stopp / Vorschau:** Die Vorschau öffnet den Stream in einem kleinen Player (ffplay).
+- **Szenario, Auflösung, Port, Telemetrie einblenden, automatisch starten.** Die Einstellungen
+  bleiben gespeichert.
+- **Protokoll:** Meldungen des Feeds, z. B. beim ersten Start „Lade Geodaten …“ (etwa 1 Minute).
+
+Fenster schließen beendet den Feed. Beim ersten Start unter Windows fragt die Firewall nach:
+„Zugriff zulassen“ wählen, damit andere Rechner den Stream erreichen. Ohne Internet beim allerersten
+Start läuft ersatzweise die künstliche Landschaft. Sobald die Geodaten einmal geladen sind, geht es
+auch offline.
+
+Erneutes Ausführen des Installationsskripts aktualisiert die Installation, z. B. nach einem neuen
+Download.
+
+## Schnellstart (Kommandozeile)
 
 Voraussetzungen: Python ≥ 3.10 und `ffmpeg` im `PATH` (z. B. `sudo apt install ffmpeg` oder
 `brew install ffmpeg`). FFmpeg dient nur als H.264-Encoder (siehe
@@ -39,30 +81,32 @@ python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 pytest -q
 
-# Feed starten (Standard: Szenario "orbit", udp://127.0.0.1:5000, 1280x720 @ 25 fps, endlos)
+# Feed starten. Standard: Havelberger Dom (3D, braucht ".[geo]"), RTSP auf Port 554, 1280x720 @ 25 fps, endlos
 dronesim stream
 
-# In einem zweiten Terminal ansehen
-ffplay -fflags nobuffer -flags low_delay udp://127.0.0.1:5000
-
-# Metadaten live mitlesen
-dronesim decode udp://127.0.0.1:5000 --compact
-```
-
-Oder als RTSP-Stream:
-
-```bash
-dronesim stream -o rtsp://0.0.0.0:554/drone
+# In einem zweiten Terminal ansehen und die Metadaten mitlesen
 ffplay -rtsp_transport tcp rtsp://127.0.0.1/drone
 dronesim decode rtsp://127.0.0.1/drone --compact
+
+# Desktop-Anwendung mit Fenster
+dronesim gui
+```
+
+Oder per UDP mit der künstlichen Landschaft:
+
+```bash
+dronesim stream -s orbit -o udp://127.0.0.1:5000
+ffplay -fflags nobuffer -flags low_delay udp://127.0.0.1:5000
 ```
 
 Beenden mit `Strg+C`. FFmpeg wird dabei sauber abgeschlossen.
 
-## Windows
+## Windows (Kommandozeile)
 
-Nicht selbst unter Windows getestet (die Entwicklung lief unter Linux). Der Code ist
-plattformneutral, und die Windows-Besonderheiten sind berücksichtigt (Strg+C, Port-Sperre, Schriftart).
+Am einfachsten geht es mit `install-windows.bat`, siehe [Als Anwendung starten](#als-anwendung-starten-ohne-befehle).
+Hier die Variante von Hand. Nicht selbst unter Windows getestet (die Entwicklung lief unter Linux).
+Der Code ist plattformneutral, und die Windows-Besonderheiten sind berücksichtigt (Strg+C,
+Port-Sperre, Schriftart, keine Konsolenfenster aus der Anwendung).
 
 **1. Einmalig installieren** (PowerShell oder Eingabeaufforderung, danach ein *neues* Fenster öffnen):
 
@@ -81,9 +125,9 @@ cd Dronenfeed-ffmpeg
 
 Alternativ auf GitHub den Branch auswählen, unter *Code → Download ZIP* herunterladen und entpacken.
 
-**3. Starten:** Doppelklick auf **`start-windows.bat`**. Beim ersten Start richtet das Skript die
-Python-Umgebung ein, danach läuft der Feed unter `rtsp://<IP-dieses-PCs>/drone` (Port 554).
-Optionen hängst du einfach an, z. B. `start-windows.bat -s havelberg` für den Havelberger Dom oder
+**3. Starten:** Doppelklick auf **`start-windows.bat`**. Das startet den Feed ohne Fenster in der
+Eingabeaufforderung. Beim ersten Start richtet das Skript die Python-Umgebung ein, danach läuft der
+Feed unter `rtsp://<IP-dieses-PCs>/drone` (Port 554). Optionen hängst du einfach an, z. B.
 `start-windows.bat -s patrol --width 1920 --height 1080`.
 
 Oder von Hand (ohne Aktivieren der venv, das umgeht PowerShell-Skriptsperren):
@@ -435,8 +479,8 @@ dronesim snapshot -s patrol --time 42 -o bild.png --json      # Einzelbild + Tel
 
 | Option | Bedeutung |
 |---|---|
-| `-s, --scenario` | Preset-Name oder TOML-Datei |
-| `-o, --output` | Ziel (mehrfach): `rtsp://0.0.0.0:554/drone`, `udp://…`, Datei, `-`, `srt://…` … |
+| `-s, --scenario` | Preset-Name oder TOML-Datei (Standard: `havelberg`, ersatzweise `orbit`) |
+| `-o, --output` | Ziel (mehrfach), Standard `rtsp://0.0.0.0/drone`: `udp://…`, Datei, `-`, `srt://…` … |
 | `--width/--height/--fps` | Bildformat (Standard 1280x720 @ 25; auch `30000/1001`) |
 | `--duration / --loops / --frames` | Laufzeit begrenzen (Standard: endlos) |
 | `--realtime / --no-realtime` | Echtzeit (Standard bei Netzwerk/stdout) oder so schnell wie möglich (reine Datei) |
@@ -500,14 +544,17 @@ Erkennung, KLV-Extraktion, PTS-Gleichheit von KLV und Video, Live-UDP und RTSP (
 FFmpeg als Empfänger, stdout-Pipe. Der RTSP-Server wird zusätzlich auf Protokollebene geprüft. Für
 die 3D-Szene: UTM-Umrechnung gegen PROJ-Referenzwerte, CityGML-Auswertung und Triangulierung,
 Geländeschnitt, der Download-Ablauf (offline gegen einen simulierten Server) und der
-OpenGL-Renderer („Bildmitte zeigt den gemeldeten Punkt“). Tests, die FFmpeg oder OpenGL brauchen,
-werden ohne diese übersprungen.
+OpenGL-Renderer („Bildmitte zeigt den gemeldeten Punkt“). Für die Anwendung: Steuerung des Feeds
+(Start, Zuschauerzählung, sauberes Beenden über die Anwendung), Einstellungen, Ersatzszenario und
+der Fensteraufbau (wenn Tkinter und eine Anzeige vorhanden sind). Tests, die FFmpeg, OpenGL oder
+Tkinter brauchen, werden ohne diese übersprungen.
 
 ## Projektstruktur
 
 ```
 src/dronesim/
-  cli.py         Kommandozeile (stream, decode, snapshot, scenarios)
+  cli.py         Kommandozeile (stream, decode, snapshot, scenarios, gui)
+  gui.py         Desktop-Anwendung „Drohnenfeed“ (Tkinter): Start/Stopp, Adresse, Vorschau, Protokoll
   scenario.py    Szenario-Datenmodell, TOML-Laden, Presets (scenarios/*.toml)
   trajectory.py  geschlossene Flugbahnen: Kreis, Acht, Wegpunkte (Catmull-Rom, konstante Geschwindigkeit)
   sim.py         Zustand pro Frame: Position, Fluglage, Gimbal, Sichtkegel, Footprint, ST-0601/JSON-Export
@@ -528,5 +575,10 @@ src/dronesim/
   rtsp.py        eingebauter RTSP-Server (MP2T über RTP, TCP/UDP, mehrere Clients)
   feed.py        Echtzeit-Schleife
   decode.py      KLV aus Datei/UDP/beliebiger FFmpeg-Eingabe lesen
+  assets/        Programmsymbol (PNG/ICO)
 tests/           pytest-Suite
+install-windows.bat, tools/install-windows.ps1   Installation unter Windows 10/11
+install-linux.sh                                 Installation unter Linux Mint/Ubuntu
+start-windows.bat                                Feed ohne Fenster starten (Kommandozeile)
+tools/make_icon.py                               erzeugt das Programmsymbol
 ```

@@ -27,7 +27,15 @@ def child_process_kwargs() -> dict:
     their input and they finish cleanly.
     """
     if sys.platform == "win32":
-        return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+        flags = subprocess.CREATE_NEW_PROCESS_GROUP
+        try:  # started from the desktop app (no console): do not pop up console windows
+            import ctypes
+
+            if not ctypes.windll.kernel32.GetConsoleWindow():
+                flags |= subprocess.CREATE_NO_WINDOW
+        except (AttributeError, OSError):
+            pass
+        return {"creationflags": flags}
     return {"start_new_session": True}
 
 

@@ -5,11 +5,12 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import threading
 from datetime import datetime, timezone
 from fractions import Fraction
 
 from . import __version__
-from .encoder import EncoderError, EncoderSettings, TsEncoder
+from .encoder import EncoderError, EncoderSettings, TsEncoder, find_tool
 from .feed import Feed
 from .mpegts import KLV_MODES
 from .outputs import (JsonlFileSink, JsonUdpSink, KlvUdpSink, TelemetrySink, is_live_output,
@@ -17,7 +18,9 @@ from .outputs import (JsonlFileSink, JsonUdpSink, KlvUdpSink, TelemetrySink, is_
 from .scenario import ScenarioError, load_preset, load_scenario, preset_names
 from .sim import Simulator
 
-DEFAULT_OUTPUT = "udp://127.0.0.1:5000"
+DEFAULT_OUTPUT = "rtsp://0.0.0.0/drone"
+DEFAULT_SCENARIO = "havelberg"
+FALLBACK_SCENARIO = "orbit"
 
 
 def _log(msg: str) -> None:
@@ -46,8 +49,9 @@ def parse_start_time(text: str) -> int:
 
 def _scenario_args(p: argparse.ArgumentParser) -> None:
     g = p.add_argument_group("Szenario")
-    g.add_argument("-s", "--scenario", default="orbit",
-                   help=f"Preset ({', '.join(preset_names())}) oder Pfad zu einer TOML-Datei (Standard: orbit)")
+    g.add_argument("-s", "--scenario", default=None,
+                   help=f"Preset ({', '.join(preset_names())}) oder Pfad zu einer TOML-Datei "
+                        f"(Standard: {DEFAULT_SCENARIO}; falls dessen 3D-Szene nicht verfügbar ist: {FALLBACK_SCENARIO})")
     g.add_argument("--lat", type=float, help="Breitengrad des Bezugspunkts (Grad)")
     g.add_argument("--lon", type=float, help="Längengrad des Bezugspunkts (Grad)")
     g.add_argument("--ground-alt", type=float, help="Geländehöhe des Bezugspunkts in m MSL")
@@ -82,7 +86,7 @@ def _render_args(p: argparse.ArgumentParser) -> None:
 
 
 def build_scenario(args: argparse.Namespace):
-    scenario = load_scenario(args.scenario)
+    scenario = load_scenario(args.scenario or DEFAULT_SCENARIO)
     scenario = scenario.with_overrides(**{
         "origin.lat": args.lat,
         "origin.lon": args.lon,
@@ -151,22 +155,67 @@ def build_renderer(args: argparse.Namespace, sim: Simulator, scene=None):
     return renderer
 
 
+def prepare_world(args: argparse.Namespace):
+    """Scenario, optional real-world scene, simulator and renderer.
+
+    If the default scenario's 3D scene is not available (no internet on the very first
+    start, OpenGL missing ...), fall back to the synthetic landscape instead of failing.
+    An explicitly chosen scenario is not replaced.
+    """
+    explicit = args.scenario is not None
+    scenario = build_scenario(args)
+    try:
+        scene = load_scene(args, scenario)
+        sim = Simulator(scenario, args.width, args.height, float(args.fps), args.start_time,
+                        terrain=scene.terrain if scene is not None else None)
+        renderer = build_renderer(args, sim, scene)
+        return scenario, scene, sim, renderer
+    except Exception as exc:  # noqa: BLE001 - network, data, OpenGL ...
+        if explicit or scenario.scene.type != "geo":
+            raise
+        _log(f"Die 3D-Szene '{scenario.name}' ist nicht verfügbar ({exc}).")
+        _log(f"Ersatzweise läuft die synthetische Landschaft (Szenario '{FALLBACK_SCENARIO}').")
+    args.scenario = FALLBACK_SCENARIO
+    scenario = build_scenario(args)
+    sim = Simulator(scenario, args.width, args.height, float(args.fps), args.start_time)
+    return scenario, None, sim, build_renderer(args, sim, None)
+
+
+def _watch_stdin(stop: threading.Event) -> None:
+    """Stop when stdin is closed (used by the desktop app to end the feed cleanly)."""
+    def run() -> None:
+        try:
+            while sys.stdin.buffer.read(1024):
+                pass
+        except (OSError, ValueError, AttributeError):
+            pass
+        stop.set()
+
+    threading.Thread(target=run, name="stdin-watch", daemon=True).start()
+
+
 # ---------------------------------------------------------------------------
 # stream
 # ---------------------------------------------------------------------------
 
 
 def cmd_stream(args: argparse.Namespace) -> int:
-    scenario = build_scenario(args)
+    stop = threading.Event()
+    if args.stop_on_stdin_close:
+        _watch_stdin(stop)
     specs = args.output or [DEFAULT_OUTPUT]
     realtime = args.realtime if args.realtime is not None else any(is_live_output(s) for s in specs)
     try:
-        scene = load_scene(args, scenario)
-    except Exception as exc:  # noqa: BLE001 - network, data or parsing problems
-        _log(f"Fehler beim Laden der Geodaten: {exc}")
+        args.ffmpeg = find_tool(args.ffmpeg)
+        scenario, scene, sim, renderer = prepare_world(args)
+    except ScenarioError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - network, data, OpenGL, missing ffmpeg ...
+        _log(f"Fehler: {exc}")
         return 1
-    sim = Simulator(scenario, args.width, args.height, float(args.fps), args.start_time,
-                    terrain=scene.terrain if scene is not None else None)
+    if stop.is_set():
+        renderer.close()
+        return 0
 
     max_frames = args.frames
     if args.duration is not None:
@@ -182,7 +231,6 @@ def cmd_stream(args: argparse.Namespace) -> int:
                                extra_output_args=list(args.ffmpeg_arg or []))
     sinks: list[TelemetrySink] = []
     outputs = []
-    renderer = None
     encoder = None
     try:
         for spec in args.telemetry_udp or []:
@@ -191,7 +239,6 @@ def cmd_stream(args: argparse.Namespace) -> int:
             sinks.append(KlvUdpSink(*parse_host_port(spec)))
         if args.telemetry_file:
             sinks.append(JsonlFileSink(args.telemetry_file))
-        renderer = build_renderer(args, sim, scene)
         outputs = [open_output(s, args.ffmpeg, args.ffmpeg_loglevel) for s in specs]
         encoder = TsEncoder(args.width, args.height, args.fps, outputs, settings=settings, klv_mode=args.klv_mode)
         encoder.start()
@@ -216,7 +263,7 @@ def cmd_stream(args: argparse.Namespace) -> int:
             _log("Hinweis: FFmpeg 6.x liest asynchrones KLV fehlerhaft (5 Bytes fehlen). 'sync' ist empfohlen.")
 
         feed = Feed(sim, renderer, encoder, sinks, realtime=realtime, max_frames=max_frames,
-                    stats_interval_s=args.stats_interval)
+                    stats_interval_s=args.stats_interval, stop_event=stop)
         stats = feed.run()
     except (EncoderError, ScenarioError, OSError, ValueError) as exc:
         _log(f"Fehler: {exc}")
@@ -233,8 +280,7 @@ def cmd_stream(args: argparse.Namespace) -> int:
                 out.close()
         for sink in sinks:
             sink.close()
-        if renderer is not None:
-            renderer.close()
+        renderer.close()
     inj = encoder.injector if encoder else None
     _log(f"Fertig: {stats.frames} Frames in {stats.elapsed_s:.1f} s, Rendern Ø {stats.render_ms_avg:.1f} ms"
          + (f", KLV eingefügt {inj.klv_inserted}" if inj else "")
@@ -281,21 +327,15 @@ def cmd_decode(args: argparse.Namespace) -> int:
 def cmd_snapshot(args: argparse.Namespace) -> int:
     from PIL import Image
 
-    scenario = build_scenario(args)
     try:
-        scene = load_scene(args, scenario)
+        scenario, scene, sim, renderer = prepare_world(args)
+    except ScenarioError:
+        raise
     except Exception as exc:  # noqa: BLE001
-        _log(f"Fehler beim Laden der Geodaten: {exc}")
-        return 1
-    sim = Simulator(scenario, args.width, args.height, float(args.fps), args.start_time,
-                    terrain=scene.terrain if scene is not None else None)
-    frame = args.frame if args.time is None else int(round(args.time * float(args.fps)))
-    state = sim.state(frame)
-    try:
-        renderer = build_renderer(args, sim, scene)
-    except EncoderError as exc:
         _log(f"Fehler: {exc}")
         return 1
+    frame = args.frame if args.time is None else int(round(args.time * float(args.fps)))
+    state = sim.state(frame)
     try:
         Image.fromarray(renderer.render(state)).save(args.output)
     finally:
@@ -351,6 +391,7 @@ def build_parser() -> argparse.ArgumentParser:
                    help="Zusätzlich rohe KLV-Pakete pro Frame per UDP senden")
     g.add_argument("--telemetry-file", metavar="PFAD", help="JSON-Lines-Telemetrie in Datei schreiben")
     g.add_argument("--stats-interval", type=float, default=10.0, help="Statusmeldung alle N Sekunden")
+    g.add_argument("--stop-on-stdin-close", action="store_true", help=argparse.SUPPRESS)
     e = p.add_argument_group("Encoder (FFmpeg)")
     e.add_argument("--ffmpeg", default="ffmpeg", help="Pfad zu ffmpeg")
     e.add_argument("--vcodec", default="libx264", help="Video-Encoder (Standard: libx264)")
@@ -380,6 +421,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("scenarios", help="Verfügbare Szenarien auflisten")
     p.set_defaults(func=cmd_scenarios)
+
+    p = sub.add_parser("gui", help="Desktop-Anwendung mit Fenster öffnen (Start/Stopp per Klick)")
+    p.set_defaults(func=lambda a: __import__("dronesim.gui", fromlist=["main"]).main())
     return parser
 
 

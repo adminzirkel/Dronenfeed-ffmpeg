@@ -28,7 +28,7 @@ class Feed:
     def __init__(self, simulator: Simulator, renderer: Renderer, encoder: TsEncoder | None,
                  sinks: Sequence[TelemetrySink] = (), *, realtime: bool = True,
                  max_frames: int | None = None, log: Callable[[str], None] | None = None,
-                 stats_interval_s: float = 10.0) -> None:
+                 stats_interval_s: float = 10.0, stop_event: threading.Event | None = None) -> None:
         self.sim = simulator
         self.renderer = renderer
         self.encoder = encoder
@@ -38,7 +38,7 @@ class Feed:
         self.log = log or (lambda msg: print(f"[dronesim] {msg}", file=sys.stderr, flush=True))
         self.stats_interval_s = stats_interval_s
         self.stats = FeedStats()
-        self._stop = threading.Event()
+        self._stop = stop_event or threading.Event()
 
     def stop(self) -> None:
         self._stop.set()
@@ -47,7 +47,10 @@ class Feed:
         previous = []
         if threading.current_thread() is not threading.main_thread():
             return previous
-        for sig in (signal.SIGINT, signal.SIGTERM):
+        signals = [signal.SIGINT, signal.SIGTERM]
+        if hasattr(signal, "SIGBREAK"):  # Windows: Ctrl+Break / CTRL_BREAK_EVENT
+            signals.append(signal.SIGBREAK)
+        for sig in signals:
             try:
                 previous.append((sig, signal.signal(sig, lambda *_: self.stop())))
             except (ValueError, OSError):
