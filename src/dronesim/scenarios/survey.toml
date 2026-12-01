@@ -1,0 +1,34 @@
+name = "survey"
+description = "Mäander-Vermessungsflug (80 m AGL) mit senkrecht nach unten blickender Kamera (Nadir)"
+speed_mps = 8.0
+heading = "track"
+
+[origin]
+lat = 52.4736
+lon = 13.4010
+ground_altitude_msl = 50.0
+
+[path]
+type = "waypoints"
+altitude_agl = 80.0
+waypoints = [
+  { north = -200.0, east = -200.0 },
+  { north = 200.0, east = -200.0 },
+  { north = 200.0, east = -100.0 },
+  { north = -200.0, east = -100.0 },
+  { north = -200.0, east = 0.0 },
+  { north = 200.0, east = 0.0 },
+  { north = 200.0, east = 100.0 },
+  { north = -200.0, east = 100.0 },
+  { north = -200.0, east = 200.0 },
+  { north = 200.0, east = 200.0 },
+  { north = 260.0, east = 0.0 },
+]
+
+[gimbal]
+mode = "fixed"
+azimuth_deg = 0.0
+elevation_deg = -90.0
+
+[lens]
+hfov_deg = 70.0
