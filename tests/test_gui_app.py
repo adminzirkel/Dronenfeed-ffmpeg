@@ -11,7 +11,8 @@ import pytest
 from dronesim import cli
 from dronesim.config import BridgeConfig, project_root
 from dronesim.gui import (RESOLUTIONS, FeedController, SelftestController, fallback_rtsp_port, format_status,
-                          output_rows, parse_resolution, preview_target, resolution_label, scenario_choices)
+                          output_rows, parse_resolution, preview_target, resolution_label, scenario_choices,
+                          short_detail, status_view)
 from dronesim.modules import MODULES
 
 SMALL = ["--texture-size", "512", "--threads", "2", "--width", "320", "--height", "180"]
@@ -43,14 +44,61 @@ def test_output_rows_follow_config():
     assert by["rtsp_h264"]["carries"] == "nur Video"
 
 
-def test_format_status():
-    assert format_status(None, False, True) == "○ aus"
-    assert format_status(None, True, False) == "– gestoppt"
-    assert format_status(None, True, True) == "… startet"
-    assert format_status({"state": "läuft", "clients": 2, "detail": ""}, True, True) == "● läuft (2 verbunden)"
-    text = format_status({"state": "bereit", "clients": 0, "detail": "wartet auf Zuschauer"}, True, True)
-    assert text == "◌ bereit – wartet auf Zuschauer"
-    assert format_status({"state": "Fehler", "detail": "Port belegt"}, True, True).startswith("✘ Fehler – Port belegt")
+def test_status_view():
+    assert status_view(None, False, True) == ("aus", "off")
+    assert status_view(None, True, False) == ("gestoppt", "off")
+    assert status_view(None, True, True) == ("startet …", "warn")
+    assert status_view({"state": "läuft", "clients": 2, "detail": ""}, True, True) == ("läuft · 2 verbunden", "ok")
+    assert status_view({"state": "bereit", "clients": 0, "detail": "wartet auf Zuschauer"}, True, True) == \
+        ("bereit · wartet auf Zuschauer", "accent")
+    assert status_view({"state": "Fehler", "detail": "Port belegt"}, True, True) == ("Fehler · Port belegt", "error")
+    assert format_status({"state": "läuft"}, True, True) == "läuft"
+
+
+def test_short_detail():
+    assert short_detail("49 Bilder dekodiert (1012 KiB empfangen)") == "49 Bilder"
+    assert short_detail("48 von 48 KLV-PTS = Video-PTS") == "48/48 gleich"
+    assert short_detail("52.47230, 13.40041, 150 m") == "52.4723, 13.4004, 150 m"
+    assert short_detail("ffprobe (RTSP/TCP): h264, klv") == "h264, klv"
+    assert len(short_detail("x" * 80)) == 26
+
+
+def test_help_texts_cover_all_outputs_and_options():
+    from dronesim.gui_help import CHIP_COLORS, CHOICES, OPTION_INFO, OUTPUT_HELP, topics
+
+    assert set(OUTPUT_HELP) == set(MODULES)
+    for name, cls in MODULES.items():
+        h = OUTPUT_HELP[name]
+        assert h["short"] and h["what"] and h["sitaware"] and set(h["chips"]) <= set(CHIP_COLORS)
+        for key, default in cls.DEFAULTS.items():
+            if key != "enabled":
+                assert key in OPTION_INFO, (name, key)
+            if (name, key) in CHOICES:
+                assert default in [v for v, _ in CHOICES[(name, key)]], (name, key)
+    ids = [t[0] for t in topics()]
+    assert ids[0] == "start" and all(f"out:{n}" in ids for n in MODULES)
+    assert {"selbsttest", "netzwerk", "probleme", "bedienung"} <= set(ids)
+
+
+def test_option_helpers():
+    from dronesim.gui_help import convert_option, option_relevant, validate_options
+
+    assert convert_option(554, " 8554 ") == 8554 and convert_option(1.0, "2,5") == 2.5
+    assert convert_option(True, False) is False and convert_option("x", "  a ") == "a"
+    with pytest.raises(ValueError, match="ganze Zahl"):
+        convert_option(554, "abc")
+    assert validate_options("rtsp_mp2t", {"port": 0, "path": "/drone"}) == {"port": "erlaubt: 1 bis 65535"}
+    assert "target" in validate_options("udp_ts_klv", {"target": "nur-text", "ttl": 1, "pkt_size": 1316})
+    assert validate_options("udp_ts_klv", {"target": "192.168.1.20:5000", "ttl": 1, "pkt_size": 1316}) == {}
+    assert "url" in validate_options("rtmp_video", {"mode": "push", "url": "", "port": 1935})
+    cot = {"transport": "tcp_listen", "target": "", "port": 8087, "rate_hz": 1.0, "stale_s": 10.0}
+    assert validate_options("cot", cot) == {}
+    assert "target" in validate_options("cot", {**cot, "transport": "udp"})
+    assert not option_relevant("cot", "target", cot) and option_relevant("cot", "port", cot)
+    assert option_relevant("cot", "target", {"transport": "udp"}) and not option_relevant("cot", "port", {"transport": "udp"})
+    assert option_relevant("srt", "target", {"mode": "caller"}) and not option_relevant("srt", "port", {"mode": "caller"})
+    assert option_relevant("rtmp_video", "url", {"mode": "push"}) and not option_relevant("rtmp_video", "url", {"mode": "listen"})
+    assert option_relevant("rtsp_mp2t", "port", {})
 
 
 def test_preview_target_and_fallback_port():
@@ -178,13 +226,13 @@ def test_cli_defaults():
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Tk smoke test uses X11")
-def test_window_builds_and_saves_choices(tmp_path):
+def test_window_builds_and_works(tmp_path):
     tk = pytest.importorskip("tkinter")
     try:
         root = tk.Tk()
     except tk.TclError:
         pytest.skip("no display")
-    from dronesim.gui import App
+    from dronesim.gui import VIEWS, App
 
     path = tmp_path / "config.toml"
     shutil.copy(project_root() / "config.toml", path)
@@ -192,27 +240,75 @@ def test_window_builds_and_saves_choices(tmp_path):
     app = App(root, FeedController(command=[sys.executable, "-m", "dronesim"]), cfg)
     root.update()
     try:
-        assert list(app.rows) == list(MODULES)
-        assert app.rows["rtsp_mp2t"]["var"].get() and not app.rows["cot"]["var"].get()
-        assert app.rows["rtsp_mp2t"]["address"].get().endswith("/drone")
-        assert app.rows["cot"]["status"].get() == "○ aus" and app.rows["rtsp_mp2t"]["status"].get() == "– gestoppt"
-        assert app.status.get().startswith("○") and str(app.result_btn["state"]) == "disabled"
+        # outputs view: one card per module, state from config
+        assert list(app.cards) == list(MODULES)
+        assert app.cards["rtsp_mp2t"]["toggle"].get() and not app.cards["cot"]["toggle"].get()
+        assert app.cards["rtsp_mp2t"]["address"].get().endswith("/drone")
+        assert app.cards["cot"]["pill"].text == "aus" and app.cards["rtsp_mp2t"]["pill"].text == "gestoppt"
+        assert app.head_pill.text == "GESTOPPT" and app.run_btn["text"] == "Start"
+        app.cards["cot"]["toggle"].invoke()
+        assert BridgeConfig.load(path).outputs["cot"]["enabled"]
+        assert "# Cursor on Target" in path.read_text(encoding="utf-8"), "comments must survive"
 
-        app.rows["cot"]["check"].invoke()  # tick CoT
-        app.resolution.set("960 x 540 (schonend)")
-        app.scenario.set(app._label_for("orbit"))
-        assert app._save_source()
-        text = path.read_text(encoding="utf-8")
-        again = BridgeConfig.load(path)
-        assert again.outputs["cot"]["enabled"] and again.source.scenario == "orbit" and again.video.width == 960
-        assert "# Cursor on Target" in text and "# Ausgabe-Module" in text, "comments must survive"
+        # navigation and help
+        for view, _, _ in VIEWS:
+            app.show(view)
+            root.update()
+            assert app.view == view
+        app.open_help("out:cot")
+        assert app.view == "help" and app.topic_tree.selection() == ("out:cot",)
+        assert "Cursor on Target" in app.help_text.get("1.0", "3.0")
 
-        app.ctl.handle_line('@@STATUS {"frames": 5, "modules": [{"name": "cot", "state": "läuft", "clients": null, '
-                            '"detail": "", "addresses": ["udp://10.9.9.9:6969"]}]}')
-        app.ctl.proc = type("P", (), {"poll": lambda self: None, "returncode": None})()  # pretend running
-        app.poll()
-        assert app.rows["cot"]["status"].get() == "● läuft" and app.rows["cot"]["address"].get() == "udp://10.9.9.9:6969"
-        assert str(app.rows["cot"]["check"]["state"]) == "disabled", "no changes while running"
+        # settings dialog: validation, mode-dependent fields, saving
+        app.open_options("cot")
+        dlg = app.dialog
+        root.update()
+        assert "port" not in dlg.visible_keys() and "target" in dlg.visible_keys()  # UDP: target, no port
+        dlg.fields["target"]["set"]("kaputt")
+        assert dlg.save() is False and "IP:Port" in dlg.fields["target"]["error"]["text"]
+        dlg.fields["transport"]["set"]("tcp_listen")
+        dlg.update_visibility()
+        assert "port" in dlg.visible_keys() and "target" not in dlg.visible_keys()
+        dlg.fields["transport"]["set"]("udp")
+        dlg.fields["target"]["set"]("192.168.7.7:6969")
+        dlg.fields["geoid_undulation_m"]["set"]("39,5")
+        assert dlg.save() is True and app.dialog is None
+        saved = BridgeConfig.load(path).outputs["cot"]
+        assert saved["target"] == "192.168.7.7:6969" and saved["geoid_undulation_m"] == 39.5
+        assert app.cards["cot"]["address"].get() == "udp://192.168.7.7:6969"
+
+        # running state from status lines (pretend the child runs)
+        app.ctl.handle_line('@@STATUS {"frames": 5, "modules": [{"name": "rtsp_mp2t", "state": "läuft", '
+                            '"clients": 1, "detail": "", "addresses": ["rtsp://10.9.9.9/drone"]}]}')
+        app.ctl.proc = type("P", (), {"poll": lambda self: None, "returncode": None})()
+        app.refresh()
+        assert app.head_pill.text.startswith("LÄUFT") and app.run_btn["text"] == "Stopp"
+        assert app.cards["rtsp_mp2t"]["pill"].text == "läuft · 1 verbunden"
+        assert app.cards["rtsp_mp2t"]["address"].get() == "rtsp://10.9.9.9/drone"
+        assert not app.cards["cot"]["toggle"].enabled, "no switching while running"
         app.ctl.proc = None
+
+        # self test results shown in the table and on the cards
+        app.st.results = {"ok": False, "results": [
+            {"name": "rtsp_mp2t", "ok": True, "error": "", "test_address": "rtsp://127.0.0.1:1/drone",
+             "checks": [{"label": "Video", "ok": True, "detail": "50 Bilder dekodiert (1 KiB empfangen)"}]},
+            {"name": "cot", "ok": False, "error": "", "test_address": "udp://127.0.0.1:2",
+             "checks": [{"label": "Verbindung", "ok": False, "detail": "0 CoT-Meldungen"}]}]}
+        app._fill_results()
+        assert app.tree.get_children() == ("rtsp_mp2t", "cot")
+        assert app.tree.item("rtsp_mp2t")["values"][2] == "✔ 50 Bilder"
+        assert app.cards["cot"]["test"].get() == "Selbsttest: ✘ Fehler"
+        app.tree.selection_set("cot")
+        app._show_test_detail()
+        assert "0 CoT-Meldungen" in app.test_detail.get()
+
+        # day/night: the window is rebuilt, the view and settings stay
+        app.show("source")
+        app.toggle_theme()
+        root.update()
+        assert BridgeConfig.load(path).app.theme == "hell" and app.view == "source"
+        assert app.p["bg"] != "#14181d" and list(app.cards) == list(MODULES)
+        app.hide_intro()
+        assert not BridgeConfig.load(path).app.show_intro
     finally:
         root.destroy()

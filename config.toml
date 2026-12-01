@@ -27,6 +27,8 @@ bind = "0.0.0.0"
 
 [app]
 autostart = true          # Anwendung startet den Feed beim Öffnen
+theme = "dunkel"          # Darstellung der Anwendung: "dunkel" (Nacht) oder "hell" (Tag)
+show_intro = true         # Hinweis "Erste Schritte" in der Anwendung zeigen
 
 # ---------------------------------------------------------------------------
 # Ausgabe-Module. Jede Ausgabe einzeln mit enabled = true/false schalten.

@@ -86,19 +86,28 @@ Unter Linux Mint steht „Im Terminal ausführen“ nicht zur Auswahl? Dann Rech
 *Eigenschaften* → *Zugriffsrechte* → „Der Datei erlauben, sie als Programm auszuführen“.
 
 **3. Starten:** „Drohnenfeed“ im Startmenü oder auf dem Desktop öffnen. Der Feed (Szenario
-Havelberger Dom) startet automatisch. Im Fenster siehst du:
+Havelberger Dom) startet automatisch.
 
-- **Status:** läuft oder gestoppt, und wie viele Gegenstellen verbunden sind.
-- **Szenario, Auflösung, Telemetrie einblenden, beim Öffnen starten.**
-- **Ausgaben:** je Ausgabeweg ein Häkchen (aktiv/aus), die Adresse für andere Programme mit
-  „Kopieren“-Knopf und der Status (läuft, bereit/wartet, Fehler). Häkchen lassen sich nur ändern,
-  solange der Feed gestoppt ist. Sie gelten beim nächsten Start.
-- **Start / Stopp / Vorschau:** Die Vorschau öffnet den Stream in einem kleinen Player (ffplay).
-- **Selbsttest:** prüft die Ausgaben mit Häkchen auf eigenen Testadressen (stört den laufenden Feed
-  nicht) und schreibt das Ergebnisblatt `selftest-ergebnis.md`. **Ergebnisblatt öffnen** zeigt es an.
-- **config.toml öffnen:** weitere Einstellungen, z. B. die Ziel-IP für UDP/CoT (IP des
-  SitaWare-Rechners), Ports, Multicast. Danach die Anwendung neu starten.
+Aufbau des Fensters (dunkle Darstellung für Lagezentren, oben rechts auf hell umschaltbar):
+
+- **Kopfleiste:** Zustand des Feeds (z. B. „LÄUFT · 1 Verbindung“), **Start/Stopp**, Tag/Nacht,
+  Hilfe.
+- **Ausgaben:** eine Karte je Ausgabeweg mit Schalter (ein/aus), Inhalt (VIDEO, KLV, POSITION),
+  Adresse mit Kopier-Knopf, Zahnrad für Einstellungen (Ziel-IP des SitaWare-Rechners, Port, Modus),
+  Fragezeichen für die Erklärung und Status (läuft, bereit, Fehler). Schalter lassen sich nur im
+  gestoppten Zustand ändern und gelten beim nächsten Start. Darüber der Hinweis „Erste Schritte“.
+- **Quelle:** Szenario, Auflösung, Telemetrie im Bild, Bindeadresse, automatischer Start,
+  Darstellung, `config.toml` öffnen.
+- **Selbsttest:** prüft die eingeschalteten Ausgaben auf eigenen Testadressen (stört den laufenden
+  Feed nicht), zeigt das Ergebnis als Tabelle und öffnet das Ergebnisblatt `selftest-ergebnis.md`.
 - **Protokoll:** Meldungen des Feeds, z. B. beim ersten Start „Lade Geodaten …“ (etwa 1 Minute).
+- **Hilfe:** Kurzanleitung, Erklärung jeder Ausgabe („In SitaWare HQ testen“), Netzwerk und
+  Firewall, Probleme lösen, Tastenkürzel.
+
+Hilfe gibt es auch direkt am Element: Mit der Maus auf einem Bedienelement verweilen zeigt eine
+kurze Erklärung. **F1** öffnet die Hilfe zum aktuellen Bereich, **F5** startet oder stoppt den Feed.
+
+![Hilfe in der Anwendung](docs/anwendung-hilfe.png)
 
 Alle Einstellungen stehen in `config.toml` im Programmordner. Die Anwendung ändert dort nur einzelne
 Werte, Kommentare bleiben erhalten.

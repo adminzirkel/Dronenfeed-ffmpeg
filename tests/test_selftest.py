@@ -144,3 +144,26 @@ def test_pts_check_ignores_capture_edges_but_catches_mismatch(tmp_path):
     wrong = analyze_ts(ts(frames[:5] + [frames[5] + 1] + frames[6:], frames), None, tmp_path, "b")
     check = next(c for c in wrong if c.label == "PTS gleich")
     assert check.ok is False and check.detail.startswith("9 von 10")
+
+
+def test_selftest_json_output(tmp_path):
+    import json
+
+    cfg = tmp_path / "c.toml"
+    cfg.write_text(textwrap.dedent("""
+        [source]
+        scenario = "orbit"
+        [outputs.rtsp_mp2t]
+        enabled = false
+        [outputs.json_udp]
+        enabled = true
+    """))
+    out = tmp_path / "r.json"
+    proc = subprocess.run([sys.executable, "-m", "dronesim", "selftest", "-c", str(cfg), "--seconds", "1.5",
+                           "-o", str(tmp_path / "r.md"), "--json", str(out)], capture_output=True, text=True,
+                          timeout=120)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    data = json.loads(out.read_text(encoding="utf-8"))
+    assert data["ok"] and data["result_file"].endswith("r.md")
+    (r,) = data["results"]
+    assert r["name"] == "json_udp" and r["ok"] and any(c["label"] == "Position" and c["ok"] for c in r["checks"])

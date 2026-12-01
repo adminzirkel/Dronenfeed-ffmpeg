@@ -450,6 +450,11 @@ def cmd_selftest(args: argparse.Namespace) -> int:
     report = run_selftest(cfg, names, seconds=args.seconds, run_args=run_args, log=_log,
                           ready_timeout=args.ready_timeout, ffmpeg=args.ffmpeg, ffprobe=ffprobe)
     path = write_report(report, Path(args.output) if args.output else default_result_path(cfg))
+    if args.json:
+        from .selftest import report_dict
+
+        Path(args.json).write_text(json.dumps(report_dict(report, path), ensure_ascii=False, indent=1),
+                                   encoding="utf-8")
     if report.error:
         print(f"Selbsttest abgebrochen: {report.error}")
     print(summary(report))
@@ -615,6 +620,7 @@ def build_parser() -> argparse.ArgumentParser:
     which.add_argument("--only", metavar="NAMEN", help="nur diese Ausgaben (Komma-Liste)")
     p.add_argument("--seconds", type=float, default=5.0, help="Prüfdauer je Ausgabe in s (Standard: 5)")
     p.add_argument("-o", "--output", help="Ergebnisblatt (Standard: selftest-ergebnis.md neben config.toml)")
+    p.add_argument("--json", metavar="DATEI", help=argparse.SUPPRESS)  # machine-readable result for the app
     p.add_argument("-s", "--scenario", help="Szenario nur für den Test (Standard: aus config.toml)")
     p.add_argument("--width", type=int, help="Bildbreite nur für den Test")
     p.add_argument("--height", type=int, help="Bildhöhe nur für den Test")

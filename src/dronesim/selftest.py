@@ -865,6 +865,17 @@ def write_report(rep: SelftestReport, path: Path) -> Path:
     return path
 
 
+def report_dict(rep: SelftestReport, result_file: Path | None = None) -> dict:
+    """Machine-readable result (used by the desktop app)."""
+    return {
+        "ok": rep.ok, "error": rep.error, "result_file": str(result_file) if result_file else "",
+        "results": [{"name": r.name, "title": r.title, "carries": r.carries, "ok": r.ok, "error": r.error,
+                     "address": r.address, "test_address": r.test_address,
+                     "checks": [{"label": c.label, "ok": c.ok, "detail": c.detail} for c in r.checks]}
+                    for r in rep.results],
+    }
+
+
 def summary(rep: SelftestReport) -> str:
     rows = []
     for r in rep.results:

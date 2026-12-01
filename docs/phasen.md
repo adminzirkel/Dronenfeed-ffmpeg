@@ -25,6 +25,15 @@ Nutzer) und die Rückmeldung, welche Ausgaben SitaWare HQ annimmt (`offene-punkt
 Hinweis: Die Anwendung speichert ihre Einstellungen jetzt in `config.toml`. Die alte Datei `gui.json`
 (Version 0.2.0) wird nicht mehr gelesen; Szenario, Auflösung und Port bei Bedarf einmal neu wählen.
 
+## Zwischenschritt: Oberfläche überarbeitet (auf Wunsch des Nutzers)
+
+Anwendung im Stil von Führungsinformationssystemen: Kopfleiste mit Zustand und Start/Stopp,
+Navigationsleiste (Ausgaben, Quelle, Selbsttest, Protokoll, Hilfe), Karten je Ausgabe mit Schalter,
+Statusanzeige, Kopier-Knopf und Einstellungsdialog, Tag/Nacht-Darstellung. Integrierte Hilfe:
+Tooltips an allen Elementen, Hinweis „Erste Schritte“, Hilfe-Bereich mit Kurzanleitung und
+Erklärungen, F1. Keine neue Abhängigkeit (Tkinter/ttk, Symbole mit Pillow gezeichnet). Unter Linux
+getestet (Logik, Fenstertest unter Xvfb mit Python 3.12/Tk); unter Windows nicht getestet.
+
 ## Phase 2–5
 
 Noch nicht begonnen.

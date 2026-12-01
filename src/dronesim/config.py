@@ -47,6 +47,8 @@ class NetworkConfig:
 @dataclass
 class AppConfig:
     autostart: bool = True
+    theme: str = "dunkel"  # "dunkel" (night) or "hell" (day)
+    show_intro: bool = True  # first-steps banner in the app
 
 
 @dataclass
@@ -121,6 +123,8 @@ class BridgeConfig:
             raise ConfigError("[video] width/height zu klein")
         if not 0 < float(self.video.fps) <= 240:
             raise ConfigError("[video] fps muss zwischen 0 und 240 liegen")
+        if self.app.theme not in ("dunkel", "hell"):
+            raise ConfigError('[app] theme muss "dunkel" oder "hell" sein')
         for name, opts in self.outputs.items():
             if not isinstance(opts.get("enabled", False), bool):
                 raise ConfigError(f"[outputs.{name}] enabled muss true oder false sein")
