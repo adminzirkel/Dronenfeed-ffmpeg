@@ -202,6 +202,20 @@ KLV in den Transportstream und der RTSP-Server sind eigener Python-Code. FFmpeg 
 **H.264-Encoder** gebraucht, also um die gerenderten Bilder zu komprimieren. Unkomprimiert hätte ein
 720p-Feed mit 25 fps rund 550 Mbit/s, und RTSP-Clients erwarten ohnehin H.264.
 
+### Stream anzeigen (Linux, z. B. Linux Mint)
+
+| Player | Aufruf | Getestet |
+|---|---|---|
+| ffplay (Paket `ffmpeg`) | `ffplay -rtsp_transport tcp -fflags nobuffer -flags low_delay -framedrop rtsp://IP/drone` | ✅ |
+| mpv | `mpv --profile=low-latency --rtsp-transport=tcp rtsp://IP/drone` | ✅ mpv 0.37 |
+| Celluloid (Standard-Videoplayer von Linux Mint, basiert auf mpv) | Menü → *Adresse öffnen* (Strg+L) → `rtsp://IP/drone` | – |
+| VLC | siehe Hinweis | ⚠️ |
+
+**VLC-Hinweis:** Das VLC-Paket aus den Paketquellen von Ubuntu 24.04 und damit Linux Mint 22 ist ohne
+RTSP-Unterstützung gebaut (`--disable-live555`). Es kann *gar keine* RTSP-Streams öffnen
+(„VLC is unable to open the MRL“), das liegt nicht an dronesim. Wer VLC nutzen möchte, nimmt die
+Flatpak-Version aus der Anwendungsverwaltung (nicht getestet) oder einen der Player oben.
+
 ## Einbindung in andere Software über FFmpeg
 
 Der Stream ist ein normaler MPEG-TS mit zwei Streams:
