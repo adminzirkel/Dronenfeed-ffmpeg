@@ -1,4 +1,5 @@
-"""Built-in RTSP server: serves the finished MPEG-TS (H.264 + KLV) as MP2T over RTP.
+"""Built-in RTSP server: serves the finished MPEG-TS (H.264 + KLV) as MP2T over RTP,
+or (``media="h264"``) only the video as H.264 over RTP (RFC 6184) without metadata.
 
 Why MP2T (RFC 2250, payload type 33) instead of separate H.264/KLV RTP tracks?
 FFmpeg's RTSP client has no RTP depacketizer for KLV (RFC 6597). It does
@@ -87,10 +88,11 @@ class _Session:
             self._thread = threading.Thread(target=self._send_loop, name=f"rtsp-{self.id}", daemon=True)
             self._thread.start()
 
-    def offer(self, payload: bytes, rtp_time: int) -> None:
+    def offer(self, payload: bytes, rtp_time: int, marker: bool = False) -> None:
         if not (self.playing and self.alive):
             return
-        header = struct.pack("!BBHII", 0x80, RTP_PAYLOAD_MP2T, self.seq, rtp_time, self.ssrc)
+        pt = self.conn.server.media.payload_type | (0x80 if marker else 0)
+        header = struct.pack("!BBHII", 0x80, pt, self.seq, rtp_time & 0xFFFFFFFF, self.ssrc)
         self.seq = (self.seq + 1) & 0xFFFF
         try:
             self._queue.put_nowait(header + payload)
@@ -259,16 +261,15 @@ class _Connection(threading.Thread):
             "v=0\r\n"
             f"o=- {self.server.sdp_id} 1 IN IP4 {local}\r\n"
             f"s={self.server.session_name}\r\n"
-            "i=MPEG-TS: H.264 + MISB ST 0601 KLV (ST 1402)\r\n"
+            f"i={self.server.media.info}\r\n"
             "c=IN IP4 0.0.0.0\r\n"
             "t=0 0\r\n"
             "a=tool:dronesim\r\n"
             "a=type:broadcast\r\n"
             "a=control:*\r\n"
             "a=range:npt=0-\r\n"
-            f"m=video 0 RTP/AVP {RTP_PAYLOAD_MP2T}\r\n"
-            f"a=rtpmap:{RTP_PAYLOAD_MP2T} MP2T/90000\r\n"
-            "a=control:trackID=0\r\n"
+            + self.server.media.sdp_media()
+            + "a=control:trackID=0\r\n"
         ).encode()
         base = url.split("?")[0].rstrip("/") + "/"
         self._respond(200, cseq, {"Content-Base": base, "Content-Type": "application/sdp"}, sdp)
@@ -358,12 +359,147 @@ class _Connection(threading.Thread):
         self._respond(200, cseq)
 
 
+class Mp2tMedia:
+    """The whole transport stream (H.264 + KLV) as MP2T over RTP (RFC 2250)."""
+
+    payload_type = RTP_PAYLOAD_MP2T
+    info = "MPEG-TS: H.264 + MISB ST 0601 KLV (ST 1402)"
+
+    def __init__(self) -> None:
+        from .mpegts import TsJoiner
+
+        self.joiner = TsJoiner()
+
+    def sdp_media(self) -> str:
+        return f"m=video 0 RTP/AVP {RTP_PAYLOAD_MP2T}\r\na=rtpmap:{RTP_PAYLOAD_MP2T} MP2T/90000\r\n"
+
+    def rtp_time(self, server: "RtspServer") -> int:
+        return server.clock_rtp_time()
+
+    def broadcast(self, server: "RtspServer", data: bytes, sessions: list[_Session]) -> None:
+        """A client that just pressed PLAY gets the latest PAT and PMT followed by the stream from the
+        next video key frame (random_access_indicator), so its decoder starts cleanly."""
+        self.joiner.scan(data)
+        rtp_time = server.clock_rtp_time()
+        entry = None
+        for s in sessions:
+            if s.synced:
+                s.feed(data, rtp_time)
+                continue
+            entry = entry or self.joiner.entry(data)
+            if entry is not None:
+                s.synced = True
+                s.feed(entry, rtp_time)
+
+
+def split_annexb(data: bytes) -> list[bytes]:
+    """Split an H.264 Annex B byte stream into NAL units (without start codes)."""
+    out = []
+    i = data.find(b"\x00\x00\x01")
+    while i >= 0:
+        start = i + 3
+        j = data.find(b"\x00\x00\x01", start)
+        nal = data[start : j if j >= 0 else len(data)].rstrip(b"\x00")
+        if nal:
+            out.append(nal)
+        i = j
+    return out
+
+
+def packetize_h264(nals: list[bytes], max_payload: int = 1400) -> list[tuple[bytes, bool]]:
+    """RFC 6184 payloads for one access unit: single NAL unit packets or FU-A fragments.
+
+    Returns ``(payload, marker)``; the marker is set on the last packet of the access unit.
+    """
+    out: list[tuple[bytes, bool]] = []
+    for k, nal in enumerate(nals):
+        last_nal = k == len(nals) - 1
+        if len(nal) <= max_payload:
+            out.append((nal, last_nal))
+            continue
+        indicator = (nal[0] & 0xE0) | 28  # FU-A
+        nal_type = nal[0] & 0x1F
+        body = nal[1:]
+        step = max_payload - 2
+        for pos in range(0, len(body), step):
+            first, last = pos == 0, pos + step >= len(body)
+            header = (0x80 if first else 0) | (0x40 if last else 0) | nal_type
+            out.append((bytes([indicator, header]) + body[pos : pos + step], last_nal and last))
+    return out
+
+
+class H264Media:
+    """Video only: H.264 over RTP (RFC 6184, packetization-mode 1), taken out of the transport stream."""
+
+    payload_type = 96
+    info = "H.264 (RFC 6184), ohne Metadaten"
+
+    def __init__(self) -> None:
+        from .mpegts import TsDemuxer
+
+        self.demux = TsDemuxer()
+        self.sps: bytes | None = None
+        self.pps: bytes | None = None
+        self._params = threading.Event()
+        self._offset = random.getrandbits(32)
+        self._last_rtp = self._offset
+
+    def sdp_media(self) -> str:
+        self._params.wait(3.0)  # SPS/PPS arrive with the next key frame (<= 1 s)
+        fmtp = "packetization-mode=1"
+        if self.sps and self.pps:
+            import base64
+
+            fmtp += (f";profile-level-id={self.sps[1:4].hex().upper()};sprop-parameter-sets="
+                     f"{base64.b64encode(self.sps).decode()},{base64.b64encode(self.pps).decode()}")
+        return f"m=video 0 RTP/AVP 96\r\na=rtpmap:96 H264/90000\r\na=fmtp:96 {fmtp}\r\n"
+
+    def rtp_time(self, server: "RtspServer") -> int:
+        return self._last_rtp
+
+    def broadcast(self, server: "RtspServer", data: bytes, sessions: list[_Session]) -> None:
+        for pes in self.demux.feed(data):
+            stream = self.demux.streams.get(pes.pid)
+            if stream is None or not stream.is_video or pes.pts is None:
+                continue
+            nals = [n for n in split_annexb(pes.payload) if (n[0] & 0x1F) != 9]  # drop access unit delimiters
+            if not nals:
+                continue
+            types = {n[0] & 0x1F for n in nals}
+            for n in nals:
+                if n[0] & 0x1F == 7:
+                    self.sps = n
+                elif n[0] & 0x1F == 8:
+                    self.pps = n
+            if self.sps and self.pps:
+                self._params.set()
+            ts = (pes.pts + self._offset) & 0xFFFFFFFF
+            self._last_rtp = ts
+            idr = 5 in types
+            packets = packetize_h264(nals)
+            prefix = []
+            if idr and not ({7, 8} <= types) and self.sps and self.pps:
+                prefix = [(self.sps, False), (self.pps, False)]
+            for s in sessions:
+                if not s.synced:
+                    if not idr:
+                        continue  # new clients start at a key frame
+                    s.synced = True
+                    for payload, marker in prefix:
+                        s.offer(payload, ts, marker)
+                for payload, marker in packets:
+                    s.offer(payload, ts, marker)
+
+
+MEDIA_TYPES = {"mp2t": Mp2tMedia, "h264": H264Media}
+
+
 class RtspServer:
-    """Serve a live MPEG-TS byte stream to RTSP clients."""
+    """Serve a live MPEG-TS byte stream to RTSP clients (as MP2T, or video only as H.264)."""
 
     def __init__(self, host: str = "0.0.0.0", port: int = 554, path: str = "/drone", *,
                  session_name: str = "DroneSim", max_queue: int = 4096,
-                 log: Callable[[str], None] | None = None) -> None:
+                 log: Callable[[str], None] | None = None, media: str = "mp2t") -> None:
         self.host = host
         self.port = port
         self.path = "/" + path.strip("/") if path.strip("/") else ""
@@ -374,8 +510,9 @@ class RtspServer:
         self._sessions: list[_Session] = []
         self._conns: list[_Connection] = []
         self._lock = threading.Lock()
-        self._pat = b""
-        self._pmt = b""
+        if media not in MEDIA_TYPES:
+            raise ValueError(f"unbekanntes RTSP-Format {media!r} ({', '.join(MEDIA_TYPES)})")
+        self.media = MEDIA_TYPES[media]()
         self._rtp_offset = random.getrandbits(32)
         self._sock: socket.socket | None = None
         self._thread: threading.Thread | None = None
@@ -468,8 +605,11 @@ class RtspServer:
             path = path[: -len("/trackID=0")]
         return not self.path or path == self.path
 
-    def rtp_time(self) -> int:
+    def clock_rtp_time(self) -> int:
         return (int(time.monotonic() * 90_000) + self._rtp_offset) & 0xFFFFFFFF
+
+    def rtp_time(self) -> int:
+        return self.media.rtp_time(self)
 
     def url(self, host: str | None = None) -> str:
         if host is None:
@@ -480,39 +620,7 @@ class RtspServer:
     # -- data ------------------------------------------------------------------
 
     def broadcast(self, data: bytes) -> None:
-        """Feed transport stream bytes (whole 188-byte packets).
-
-        A client that just pressed PLAY gets the latest PAT and PMT followed by the
-        stream from the next video key frame (random_access_indicator), so its
-        decoder starts cleanly without waiting for tables or decoding garbage.
-        """
-        keyframe_at = None
-        for off in range(0, len(data) - TS_PACKET_SIZE + 1, TS_PACKET_SIZE):
-            b1 = data[off + 1]
-            if not b1 & 0x40:  # payload_unit_start_indicator
-                continue
-            pid = ((b1 & 0x1F) << 8) | data[off + 2]
-            if pid == 0:
-                self._pat = data[off : off + TS_PACKET_SIZE]
-                continue
-            afc = (data[off + 3] >> 4) & 0x03
-            p = off + 4
-            if afc & 0x02:
-                af_len = data[p]
-                if keyframe_at is None and af_len and data[p + 1] & 0x40:
-                    keyframe_at = off
-                p += 1 + af_len
-            if afc & 0x01 and p < off + TS_PACKET_SIZE:
-                t = p + 1 + data[p]
-                if t < off + TS_PACKET_SIZE and data[t] == 0x02:  # PMT section
-                    self._pmt = data[off : off + TS_PACKET_SIZE]
-
-        rtp_time = self.rtp_time()
+        """Feed transport stream bytes (whole 188-byte packets, H.264 + KLV)."""
         with self._lock:
             sessions = [s for s in self._sessions if s.playing]
-        for s in sessions:
-            if s.synced:
-                s.feed(data, rtp_time)
-            elif keyframe_at is not None and self._pat and self._pmt:
-                s.synced = True
-                s.feed(self._pat + self._pmt + data[keyframe_at:], rtp_time)
+        self.media.broadcast(self, data, sessions)

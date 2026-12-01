@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 from .base import ModuleContext, ModuleHub, ModuleStatus, OutputModule
+from .cot import CotModule
 from .telemetry import JsonUdpModule, KlvUdpModule
-from .video import RtspMp2tModule, SrtModule, UdpTsKlvModule
+from .video import RtmpVideoModule, RtspH264Module, RtspMp2tModule, SrtModule, UdpTsKlvModule
 
 #: all modules in display order
 MODULES: dict[str, type[OutputModule]] = {
     cls.name: cls
-    for cls in (RtspMp2tModule, UdpTsKlvModule, SrtModule, JsonUdpModule, KlvUdpModule)
+    for cls in (RtspMp2tModule, RtspH264Module, UdpTsKlvModule, SrtModule, RtmpVideoModule, CotModule,
+                JsonUdpModule, KlvUdpModule)
 }
 
 

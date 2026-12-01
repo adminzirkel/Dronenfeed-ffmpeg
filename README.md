@@ -28,6 +28,33 @@ GStreamer, eigene Software).
 
 ![Szenario orbit: synthetische Landschaft mit HUD und Minikarte (Sichtkegel in Cyan)](docs/beispiel_orbit.jpg)
 
+## dronebridge: Ausgaben für SitaWare HQ (in Arbeit)
+
+`dronebridge` ist die Weiterentwicklung (Arbeitsplan in `CLAUDE.md`, Stand in
+[docs/phasen.md](docs/phasen.md)). Ziel: Video und Position einer Drohne so ausgeben, dass SitaWare HQ
+beides anzeigt. Welche Schnittstelle SitaWare HQ annimmt, ist noch offen. Deshalb gibt es mehrere
+Ausgabe-Module, die in `config.toml` einzeln mit `enabled = true/false` geschaltet werden und
+parallel laufen. Quelle ist vorerst der Simulator.
+
+| Modul | Inhalt | Standard-Adresse |
+|---|---|---|
+| `rtsp_mp2t` (an) | RTSP, MPEG-TS mit H.264 + KLV | `rtsp://<IP>/drone` |
+| `rtsp_h264` | RTSP, nur H.264-Video (wie eine IP-Kamera) | `rtsp://<IP>:8554/drone` |
+| `udp_ts_klv` | MPEG-TS mit KLV per UDP (Unicast/Multicast) | `udp://<Ziel>:5000` |
+| `srt` | MPEG-TS mit KLV über SRT | `srt://<IP>:9000` |
+| `rtmp_video` | RTMP, nur Video | `rtmp://<IP>/live/drone` |
+| `cot` | Cursor on Target (XML): Position, Kamerarichtung, Sichtfeld-Polygon | `udp://<Ziel>:6969` |
+| `json_udp` / `klv_udp` | Telemetrie als JSON bzw. rohes KLV per UDP | `udp://<Ziel>:6000` / `:6001` |
+
+```
+dronebridge outputs     # aktive Ausgaben und Adressen
+dronebridge run         # startet alle aktiven Ausgaben laut config.toml
+```
+
+Keine Ausgabe hat eine Anmeldung: Zugriff per Firewall begrenzen. Einzelheiten zu jedem Modul, zu
+Ports und zum Empfang mit ffplay/VLC: [docs/ausgaben.md](docs/ausgaben.md). Offene Fragen:
+[docs/offene-punkte.md](docs/offene-punkte.md). Lizenzen: [docs/lizenzen.md](docs/lizenzen.md).
+
 ## Als Anwendung starten (ohne Befehle)
 
 Für Windows 11 und Linux Mint gibt es ein Installationsskript, das alles einrichtet und die

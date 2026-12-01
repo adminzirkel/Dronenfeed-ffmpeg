@@ -407,6 +407,51 @@ class KlvInjector:
 # ---------------------------------------------------------------------------
 
 
+class TsJoiner:
+    """Lets a new receiver join a running transport stream cleanly.
+
+    Remembers the latest PAT and PMT and finds random access points (video key frames with
+    random_access_indicator). ``entry(data)`` returns PAT + PMT + the data from the key frame on,
+    or ``None`` while there is no key frame in ``data`` yet.
+    """
+
+    def __init__(self) -> None:
+        self.pat = b""
+        self.pmt = b""
+        self.keyframe_at: int | None = None
+
+    def scan(self, data: bytes) -> int | None:
+        """Update PAT/PMT from ``data`` (whole TS packets); offset of the first key frame packet or None."""
+        keyframe_at = None
+        for off in range(0, len(data) - TS_PACKET_SIZE + 1, TS_PACKET_SIZE):
+            b1 = data[off + 1]
+            if not b1 & 0x40:  # payload_unit_start_indicator
+                continue
+            pid = ((b1 & 0x1F) << 8) | data[off + 2]
+            if pid == 0:
+                self.pat = data[off : off + TS_PACKET_SIZE]
+                continue
+            afc = (data[off + 3] >> 4) & 0x03
+            p = off + 4
+            if afc & 0x02:
+                af_len = data[p]
+                if keyframe_at is None and af_len and data[p + 1] & 0x40:
+                    keyframe_at = off
+                p += 1 + af_len
+            if afc & 0x01 and p < off + TS_PACKET_SIZE:
+                t = p + 1 + data[p]
+                if t < off + TS_PACKET_SIZE and data[t] == 0x02:  # PMT section
+                    self.pmt = data[off : off + TS_PACKET_SIZE]
+        self.keyframe_at = keyframe_at
+        return keyframe_at
+
+    def entry(self, data: bytes) -> bytes | None:
+        """Start of the stream for a new receiver (call after :meth:`scan` with the same data)."""
+        if self.keyframe_at is None or not (self.pat and self.pmt):
+            return None
+        return self.pat + self.pmt + data[self.keyframe_at :]
+
+
 @dataclass
 class ElementaryStream:
     pid: int

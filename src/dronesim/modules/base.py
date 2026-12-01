@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import collections
+import socket
 import subprocess
 import sys
 import threading
@@ -27,6 +28,30 @@ def display_host(bind: str) -> str:
 
         return local_ip() or "127.0.0.1"
     return bind
+
+
+def tcp_listener(host: str, port: int, backlog: int = 8) -> socket.socket:
+    """Listening TCP socket. On Windows exclusive (SO_REUSEADDR would let others bind the same port)."""
+    info = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM, flags=socket.AI_PASSIVE)[0]
+    sock = socket.socket(info[0], socket.SOCK_STREAM)
+    if sys.platform == "win32":
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+    else:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        sock.bind(info[4])
+        sock.listen(backlog)
+    except OSError as exc:
+        sock.close()
+        raise OSError(f"Port {host}:{port} kann nicht geöffnet werden ({exc.strerror or exc})") from None
+    return sock
+
+
+def free_local_port() -> int:
+    """A currently free TCP port on 127.0.0.1 (for internal helper processes)."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
 
 
 @dataclass
@@ -190,6 +215,11 @@ class ProcessFeeder:
     @property
     def alive(self) -> bool:
         return self._proc is not None and self._proc.poll() is None
+
+    @property
+    def running(self) -> bool:
+        """The feeder thread still runs (a child is running or will be restarted)."""
+        return self._thread is not None and self._thread.is_alive()
 
     def start(self) -> None:
         self._thread = threading.Thread(target=self._run, name=f"feeder-{self.name}", daemon=True)
