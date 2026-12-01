@@ -69,6 +69,23 @@ class MetadataSpec:
 
 
 @dataclass
+class SceneSpec:
+    """What the camera sees: synthetic landscape or real geodata (3D, OpenGL)."""
+
+    type: str = "procedural"  # procedural | geo
+    provider: str = "sachsen-anhalt"
+    extent_m: float = 900.0  # half width of the loaded area around the origin
+    ortho_fine_extent_m: float = 350.0
+    ortho_fine_mpp: float = 0.2
+    ortho_coarse_mpp: float = 1.0
+    terrain_mesh_m: float = 4.0
+    buildings: bool = True
+    sun_azimuth_deg: float = 200.0
+    sun_elevation_deg: float = 45.0
+    visibility_m: float = 5000.0
+
+
+@dataclass
 class Scenario:
     name: str = "orbit"
     description: str = ""
@@ -81,13 +98,14 @@ class Scenario:
     gimbal: GimbalSpec = field(default_factory=GimbalSpec)
     lens: LensSpec = field(default_factory=LensSpec)
     metadata: MetadataSpec = field(default_factory=MetadataSpec)
+    scene: SceneSpec = field(default_factory=SceneSpec)
 
     # -- construction --------------------------------------------------------
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "Scenario":
         sections = {"origin": Origin, "path": PathSpec, "gimbal": GimbalSpec, "lens": LensSpec,
-                    "metadata": MetadataSpec}
+                    "metadata": MetadataSpec, "scene": SceneSpec}
         kwargs: dict[str, Any] = {}
         top = {f.name for f in fields(cls)}
         for key, value in data.items():
@@ -132,11 +150,15 @@ class Scenario:
             raise ScenarioError("zoom range must satisfy 1 <= min <= max <= 170")
         if self.path.type == "waypoints" and len(self.path.waypoints) < 3:
             raise ScenarioError("a waypoint path needs at least 3 waypoints")
+        if self.scene.type not in ("procedural", "geo"):
+            raise ScenarioError(f"unknown scene type {self.scene.type!r} (procedural | geo)")
+        if self.scene.extent_m < 100:
+            raise ScenarioError("scene.extent_m must be at least 100")
 
     def with_overrides(self, **overrides: Any) -> "Scenario":
         """Return a copy with dotted overrides, e.g. ``{"path.altitude_agl": 80}``."""
-        s = replace(self, origin=replace(self.origin), path=replace(self.path),
-                    gimbal=replace(self.gimbal), lens=replace(self.lens), metadata=replace(self.metadata))
+        s = replace(self, origin=replace(self.origin), path=replace(self.path), gimbal=replace(self.gimbal),
+                    lens=replace(self.lens), metadata=replace(self.metadata), scene=replace(self.scene))
         for key, value in overrides.items():
             if value is None:
                 continue

@@ -190,7 +190,7 @@ class Simulator:
     """Deterministic, looping drone simulation. ``state(n)`` is the state of frame *n*."""
 
     def __init__(self, scenario: Scenario, width: int = 1280, height: int = 720, fps: float = 25.0,
-                 start_time_us: int | None = None) -> None:
+                 start_time_us: int | None = None, terrain=None) -> None:
         if width <= 0 or height <= 0 or fps <= 0:
             raise ValueError("width, height and fps must be > 0")
         self.scenario = scenario
@@ -205,6 +205,8 @@ class Simulator:
         self.loop_duration_s = self.frames_per_loop / self.fps
         self.trajectory = Trajectory(self.path, self.loop_duration_s)
         self.poi = scenario.poi_ned(self.frame)
+        #: optional terrain (``intersect(origin, direction)``) for the ground footprint
+        self.terrain = terrain
         self.start_time_us = int(time.time() * 1e6) if start_time_us is None else int(start_time_us)
 
     def phase(self, frame_index: int) -> tuple[int, int, float]:
@@ -264,9 +266,10 @@ class Simulator:
         # View frustum and ground footprint
         rays = (r_cam @ camera.corner_rays().T).T
         rays /= np.linalg.norm(rays, axis=1, keepdims=True)
-        corners_ned = [intersect_ground(pos, r) for r in rays]
+        hit = self.terrain.intersect if self.terrain is not None else intersect_ground
+        corners_ned = [hit(pos, r) for r in rays]
         corners = [None if c is None else self._geo(c) for c in corners_ned]
-        center_ned = intersect_ground(pos, r_cam[:, 0])
+        center_ned = hit(pos, r_cam[:, 0])
         if center_ned is not None:
             slant = float(np.linalg.norm(center_ned - pos))
             target_width = 2.0 * slant * camera.tan_half_h

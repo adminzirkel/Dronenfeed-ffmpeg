@@ -6,12 +6,14 @@
 from __future__ import annotations
 
 import functools
+import os
 import shutil
 import subprocess
 import sys
 import threading
 from dataclasses import dataclass, field
 from fractions import Fraction
+from pathlib import Path
 from typing import Sequence
 
 import numpy as np
@@ -38,14 +40,35 @@ class EncoderSettings:
     extra_output_args: list[str] = field(default_factory=list)
 
 
-def find_ffmpeg(binary: str = "ffmpeg") -> str:
+def _windows_tool_candidates(name: str) -> list[Path]:
+    local = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
+    exe = f"{name}.exe"
+    found = [local / "Microsoft" / "WinGet" / "Links" / exe]
+    found += sorted((local / "Microsoft" / "WinGet" / "Packages").glob(f"Gyan.FFmpeg*/*/bin/{exe}"))
+    found += sorted((local / "Microsoft" / "WinGet" / "Packages").glob(f"*FFmpeg*/*/bin/{exe}"))
+    program_files = Path(os.environ.get("ProgramFiles", "C:/Program Files"))
+    found += [program_files / "ffmpeg" / "bin" / exe, Path("C:/ffmpeg/bin") / exe]
+    return found
+
+
+def find_tool(binary: str = "ffmpeg") -> str:
+    """Locate ffmpeg/ffplay/ffprobe (PATH, and on Windows the usual winget locations)."""
     path = shutil.which(binary)
-    if path is None:
-        raise EncoderError(
-            f"ffmpeg not found ({binary!r}). Install it (e.g. 'sudo apt install ffmpeg', "
-            "'brew install ffmpeg') or pass --ffmpeg /path/to/ffmpeg."
-        )
-    return path
+    if path:
+        return path
+    name = Path(binary).stem.lower()
+    if sys.platform == "win32" and name in ("ffmpeg", "ffplay", "ffprobe"):
+        for candidate in _windows_tool_candidates(name):
+            if candidate.is_file():
+                return str(candidate)
+    raise EncoderError(
+        f"{name} nicht gefunden. Installieren: Linux 'sudo apt install ffmpeg', "
+        "Windows 'winget install Gyan.FFmpeg' (danach neu anmelden oder neues Fenster), "
+        "oder den Pfad mit --ffmpeg angeben."
+    )
+
+
+find_ffmpeg = find_tool  # backwards compatible name
 
 
 @functools.lru_cache(maxsize=8)

@@ -69,3 +69,53 @@ class LocalFrame:
         h = self.height if height is None else height
         delta = geodetic_to_ecef(lat_deg, lon_deg, h) - self._origin
         return self._ned_to_ecef.T @ delta
+
+
+# ---------------------------------------------------------------------------
+# Vectorised helpers (arrays of points)
+# ---------------------------------------------------------------------------
+
+
+def geodetic_to_ecef_array(lat_deg, lon_deg, h) -> np.ndarray:
+    lat = np.radians(np.asarray(lat_deg, dtype=float))
+    lon = np.radians(np.asarray(lon_deg, dtype=float))
+    h = np.asarray(h, dtype=float)
+    sin_lat = np.sin(lat)
+    n = WGS84_A / np.sqrt(1.0 - WGS84_E2 * sin_lat * sin_lat)
+    return np.stack(
+        [
+            (n + h) * np.cos(lat) * np.cos(lon),
+            (n + h) * np.cos(lat) * np.sin(lon),
+            (n * (1.0 - WGS84_E2) + h) * sin_lat,
+        ],
+        axis=-1,
+    )
+
+
+def ecef_to_geodetic_array(xyz: np.ndarray):
+    xyz = np.asarray(xyz, dtype=float)
+    x, y, z = xyz[..., 0], xyz[..., 1], xyz[..., 2]
+    lon = np.arctan2(y, x)
+    p = np.hypot(x, y)
+    lat = np.arctan2(z, p * (1.0 - WGS84_E2))
+    h = np.zeros_like(p)
+    for _ in range(6):
+        sin_lat = np.sin(lat)
+        n = WGS84_A / np.sqrt(1.0 - WGS84_E2 * sin_lat * sin_lat)
+        h = p / np.cos(lat) - n
+        lat = np.arctan2(z, p * (1.0 - WGS84_E2 * n / (n + h)))
+    return np.degrees(lat), np.degrees(lon), h
+
+
+def local_to_geodetic_array(frame: LocalFrame, ned: np.ndarray):
+    """(..., 3) NED metres -> (lat, lon, h) arrays."""
+    ecef = frame._origin + np.asarray(ned, dtype=float) @ frame._ned_to_ecef.T
+    return ecef_to_geodetic_array(ecef)
+
+
+def geodetic_to_local_array(frame: LocalFrame, lat_deg, lon_deg, h=None) -> np.ndarray:
+    """lat/lon(/h) arrays -> (..., 3) NED metres (h defaults to the origin height)."""
+    if h is None:
+        h = np.full(np.shape(lat_deg), frame.height)
+    delta = geodetic_to_ecef_array(lat_deg, lon_deg, h) - frame._origin
+    return delta @ frame._ned_to_ecef

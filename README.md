@@ -9,6 +9,8 @@ GStreamer, eigene Software).
 - Video: synthetische Luftbildansicht (Felder, Wald, Wasser, Straßen, Ortschaft, Zielmarke,
   100-m-Raster), die mit **demselben Kameramodell** gerendert wird wie die Metadaten. Was die KLV
   als Bildmitte oder Bildecke meldet, ist im Bild genau dort zu sehen.
+- **Realistische 3D-Szene** aus amtlichen Geodaten: echte Luftbilder, Geländemodell und
+  3D-Gebäudemodell, z. B. ein Kreisflug um den **Havelberger Dom** (`-s havelberg`).
 - Metadaten pro Frame: Sensorposition (WGS84), Höhe, Heading/Pitch/Roll, relative
   Gimbal-Winkel, horizontaler und vertikaler Bildwinkel, Bildmittelpunkt am Boden, Schrägentfernung
   und die **vier Eckpunkte des Sichtkegels am Boden**.
@@ -22,9 +24,53 @@ GStreamer, eigene Software).
   Clients gleichzeitig, per TCP oder UDP. Ein externer RTSP-Server ist nicht nötig.
 - Weitere Ausgaben: UDP (Unicast/Multicast), Datei, stdout und über FFmpeg nach SRT, TCP, RIST usw.
 
-![Beispielbild: Szenario orbit mit HUD und Minikarte (Sichtkegel in Cyan)](docs/beispiel_orbit.jpg)
+![Szenario havelberg: Kreisflug um den Havelberger Dom aus echten Geodaten](docs/beispiel_havelberg.jpg)
 
-## Schnellstart
+![Szenario orbit: synthetische Landschaft mit HUD und Minikarte (Sichtkegel in Cyan)](docs/beispiel_orbit.jpg)
+
+## Als Anwendung starten (ohne Befehle)
+
+Für Windows 11 und Linux Mint gibt es ein Installationsskript, das alles einrichtet und die
+Anwendung **„Drohnenfeed“** ins Startmenü und auf den Desktop legt. Danach startet man den Feed wie
+jedes andere Programm per Doppelklick.
+
+![Die Anwendung Drohnenfeed](docs/anwendung.png)
+
+**1. Herunterladen:** Unter [Releases](https://github.com/adminzirkel/Dronenfeed-ffmpeg/releases/latest)
+die Datei `Drohnenfeed-<Version>.zip` herunterladen und an einen dauerhaften Ort entpacken, z. B.
+`Dokumente\Drohnenfeed` bzw. `~/Drohnenfeed`. Der Ordner muss bleiben, die Anwendung läuft von dort.
+
+**2. Einmalig installieren:**
+
+| | Windows 11 | Linux Mint |
+|---|---|---|
+| Starten | Doppelklick auf **`install-windows.bat`** | Doppelklick auf **`install-linux.sh`** und **„Im Terminal ausführen“** wählen |
+| Was passiert | installiert bei Bedarf Python und FFmpeg (über winget), richtet die Python-Umgebung ein | installiert bei Bedarf `ffmpeg`, `python3-venv` und `python3-tk` (fragt dein Passwort ab), richtet die Python-Umgebung ein |
+| Port 554 | ohne Zusatzschritt | wird nur für die Drohnenfeed-Umgebung freigegeben (eigene Kopie des Python-Interpreters, `setcap`) |
+| Ergebnis | „Drohnenfeed“ im Startmenü und auf dem Desktop | „Drohnenfeed“ im Startmenü (Multimedia) und auf dem Schreibtisch |
+
+Unter Linux Mint steht „Im Terminal ausführen“ nicht zur Auswahl? Dann Rechtsklick auf die Datei →
+*Eigenschaften* → *Zugriffsrechte* → „Der Datei erlauben, sie als Programm auszuführen“.
+
+**3. Starten:** „Drohnenfeed“ im Startmenü oder auf dem Desktop öffnen. Der Feed (Szenario
+Havelberger Dom) startet automatisch. Im Fenster siehst du:
+
+- **Stream:** die Adresse für andere Programme, z. B. `rtsp://192.168.2.36/drone`, mit „Kopieren“-Knopf.
+- **Status:** läuft oder gestoppt, und wie viele Zuschauer verbunden sind.
+- **Start / Stopp / Vorschau:** Die Vorschau öffnet den Stream in einem kleinen Player (ffplay).
+- **Szenario, Auflösung, Port, Telemetrie einblenden, automatisch starten.** Die Einstellungen
+  bleiben gespeichert.
+- **Protokoll:** Meldungen des Feeds, z. B. beim ersten Start „Lade Geodaten …“ (etwa 1 Minute).
+
+Fenster schließen beendet den Feed. Beim ersten Start unter Windows fragt die Firewall nach:
+„Zugriff zulassen“ wählen, damit andere Rechner den Stream erreichen. Ohne Internet beim allerersten
+Start läuft ersatzweise die künstliche Landschaft. Sobald die Geodaten einmal geladen sind, geht es
+auch offline.
+
+Erneutes Ausführen des Installationsskripts aktualisiert die Installation, z. B. nach einem neuen
+Download.
+
+## Schnellstart (Kommandozeile)
 
 Voraussetzungen: Python ≥ 3.10 und `ffmpeg` im `PATH` (z. B. `sudo apt install ffmpeg` oder
 `brew install ffmpeg`). FFmpeg dient nur als H.264-Encoder (siehe
@@ -35,30 +81,32 @@ python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 pytest -q
 
-# Feed starten (Standard: Szenario "orbit", udp://127.0.0.1:5000, 1280x720 @ 25 fps, endlos)
+# Feed starten. Standard: Havelberger Dom (3D, braucht ".[geo]"), RTSP auf Port 554, 1280x720 @ 25 fps, endlos
 dronesim stream
 
-# In einem zweiten Terminal ansehen
-ffplay -fflags nobuffer -flags low_delay udp://127.0.0.1:5000
-
-# Metadaten live mitlesen
-dronesim decode udp://127.0.0.1:5000 --compact
-```
-
-Oder als RTSP-Stream:
-
-```bash
-dronesim stream -o rtsp://0.0.0.0:554/drone
+# In einem zweiten Terminal ansehen und die Metadaten mitlesen
 ffplay -rtsp_transport tcp rtsp://127.0.0.1/drone
 dronesim decode rtsp://127.0.0.1/drone --compact
+
+# Desktop-Anwendung mit Fenster
+dronesim gui
+```
+
+Oder per UDP mit der künstlichen Landschaft:
+
+```bash
+dronesim stream -s orbit -o udp://127.0.0.1:5000
+ffplay -fflags nobuffer -flags low_delay udp://127.0.0.1:5000
 ```
 
 Beenden mit `Strg+C`. FFmpeg wird dabei sauber abgeschlossen.
 
-## Windows
+## Windows (Kommandozeile)
 
-Nicht selbst unter Windows getestet (die Entwicklung lief unter Linux). Der Code ist
-plattformneutral, und die Windows-Besonderheiten sind berücksichtigt (Strg+C, Port-Sperre, Schriftart).
+Am einfachsten geht es mit `install-windows.bat`, siehe [Als Anwendung starten](#als-anwendung-starten-ohne-befehle).
+Hier die Variante von Hand. Nicht selbst unter Windows getestet (die Entwicklung lief unter Linux).
+Der Code ist plattformneutral, und die Windows-Besonderheiten sind berücksichtigt (Strg+C,
+Port-Sperre, Schriftart, keine Konsolenfenster aus der Anwendung).
 
 **1. Einmalig installieren** (PowerShell oder Eingabeaufforderung, danach ein *neues* Fenster öffnen):
 
@@ -71,15 +119,17 @@ winget install Git.Git
 **2. Projekt holen:**
 
 ```powershell
-git clone -b ccr-1bb25868-ux1u6q https://github.com/adminzirkel/Dronenfeed-ffmpeg.git
+git clone https://github.com/adminzirkel/Dronenfeed-ffmpeg.git
 cd Dronenfeed-ffmpeg
 ```
 
-Alternativ auf GitHub den Branch auswählen, unter *Code → Download ZIP* herunterladen und entpacken.
+Alternativ unter [Releases](https://github.com/adminzirkel/Dronenfeed-ffmpeg/releases/latest) die ZIP
+herunterladen und entpacken.
 
-**3. Starten:** Doppelklick auf **`start-windows.bat`**. Beim ersten Start richtet das Skript die
-Python-Umgebung ein, danach läuft der Feed unter `rtsp://<IP-dieses-PCs>/drone` (Port 554).
-Optionen hängst du einfach an, z. B. `start-windows.bat -s patrol --width 1920 --height 1080`.
+**3. Starten:** Doppelklick auf **`start-windows.bat`**. Das startet den Feed ohne Fenster in der
+Eingabeaufforderung. Beim ersten Start richtet das Skript die Python-Umgebung ein, danach läuft der
+Feed unter `rtsp://<IP-dieses-PCs>/drone` (Port 554). Optionen hängst du einfach an, z. B.
+`start-windows.bat -s patrol --width 1920 --height 1080`.
 
 Oder von Hand (ohne Aktivieren der venv, das umgeht PowerShell-Skriptsperren):
 
@@ -87,6 +137,7 @@ Oder von Hand (ohne Aktivieren der venv, das umgeht PowerShell-Skriptsperren):
 py -3 -m venv .venv
 .venv\Scripts\python -m pip install -e ".[dev]"
 .venv\Scripts\dronesim stream -o rtsp://0.0.0.0/drone
+.venv\Scripts\dronesim stream -s havelberg -o rtsp://0.0.0.0/drone   # Havelberger Dom (3D)
 .venv\Scripts\python -m pytest -q          # optional: Tests
 ```
 
@@ -202,6 +253,20 @@ KLV in den Transportstream und der RTSP-Server sind eigener Python-Code. FFmpeg 
 **H.264-Encoder** gebraucht, also um die gerenderten Bilder zu komprimieren. Unkomprimiert hätte ein
 720p-Feed mit 25 fps rund 550 Mbit/s, und RTSP-Clients erwarten ohnehin H.264.
 
+### Stream anzeigen (Linux, z. B. Linux Mint)
+
+| Player | Aufruf | Getestet |
+|---|---|---|
+| ffplay (Paket `ffmpeg`) | `ffplay -rtsp_transport tcp -fflags nobuffer -flags low_delay -framedrop rtsp://IP/drone` | ✅ |
+| mpv | `mpv --profile=low-latency --rtsp-transport=tcp rtsp://IP/drone` | ✅ mpv 0.37 |
+| Celluloid (Standard-Videoplayer von Linux Mint, basiert auf mpv) | Menü → *Adresse öffnen* (Strg+L) → `rtsp://IP/drone` | – |
+| VLC | siehe Hinweis | ⚠️ |
+
+**VLC-Hinweis:** Das VLC-Paket aus den Paketquellen von Ubuntu 24.04 und damit Linux Mint 22 ist ohne
+RTSP-Unterstützung gebaut (`--disable-live555`). Es kann *gar keine* RTSP-Streams öffnen
+(„VLC is unable to open the MRL“), das liegt nicht an dronesim. Wer VLC nutzen möchte, nimmt die
+Flatpak-Version aus der Anwendungsverwaltung (nicht getestet) oder einen der Player oben.
+
 ## Einbindung in andere Software über FFmpeg
 
 Der Stream ist ein normaler MPEG-TS mit zwei Streams:
@@ -307,11 +372,62 @@ der Sichtkegel vollständig beschrieben. Die Bodenpunkte (Tags 23–25, 82–89)
 falls die Software nicht selbst rechnen will. Wenn eine Bildecke über dem Horizont liegt, entfallen die
 Eckpunkte. Liegt die Blickachse darüber, entfallen auch Bildmitte und Entfernung.
 
+## Realistische 3D-Szene: Havelberger Dom
+
+```bash
+pip install -e ".[geo]"                                     # einmalig: OpenGL-Anbindung (moderngl)
+dronesim stream -s havelberg -o rtsp://0.0.0.0/drone        # Kreisflug um den Dom als RTSP-Stream
+dronesim snapshot -s havelberg --time 30 -o dom.png         # Einzelbild zum Prüfen
+```
+
+Das Szenario `havelberg` umkreist den Dom St. Marien in Havelberg in 110 m Höhe (Radius 200 m,
+8 m/s, Schleife 157 s). Die Kamera verfolgt den Dom und zoomt langsam. Das Bild entsteht aus
+**amtlichen Geodaten des Landes Sachsen-Anhalt**, die beim ersten Start automatisch geladen werden:
+
+| Daten | Inhalt | Verwendung |
+|---|---|---|
+| Digitale Orthophotos DOP20 (WMS) | Luftbilder mit 20 cm Bodenauflösung | Boden- und Dachtextur |
+| Digitales Geländemodell DGM1 (WCS) | Geländehöhen im 1-m-Raster | Domberg, Havelniederung |
+| 3D-Gebäudemodell LoD2 (CityGML) | Gebäude mit Dachformen, 2×2-km-Kacheln | Dom, Kloster, Stadt (ca. 2800 Gebäude) |
+
+- **Erster Start:** Etwa 45 MB werden von `geodatenportal.sachsen-anhalt.de` geladen. Das dauert
+  ungefähr eine Minute. Danach kommt alles aus dem Zwischenspeicher, und der Start dauert wenige
+  Sekunden. Speicherort: Linux `~/.cache/dronesim`, Windows `%LOCALAPPDATA%\dronesim\cache`, macOS
+  `~/Library/Caches/dronesim`. Ändern mit `--geodata-cache ORDNER` oder der Umgebungsvariable
+  `DRONESIM_CACHE`.
+- **Darstellung:** OpenGL über die Grafikkarte (moderngl). Gelände und Dächer tragen das Luftbild,
+  die Fassaden sind künstlich erzeugt (Backstein mit romanischen Rundbogenfenstern für Dom und
+  Kloster, Putz mit Fensterreihen für Wohnhäuser). Dazu kommen Sonnenlicht, Himmel, Dunst und
+  4-fache Kantenglättung.
+- **Leistung:** Mit Grafikkarte, auch einer integrierten, sind 25 Bilder/s bei 1280×720 kein
+  Problem. Ohne Grafiktreiber läuft Software-OpenGL mit etwa 7 bis 11 Bildern/s. dronesim weist
+  darauf hin, wiederholt dann Bilder und hält Zeitstempel und Metadaten trotzdem exakt. Entlastung:
+  `--msaa 0 --width 960 --height 540`.
+- **Metadaten:** Der Sichtkegel wird mit dem echten Gelände (DGM1) geschnitten. Bildmitte und
+  Eckpunkte liegen damit auf der tatsächlichen Geländehöhe, also z. B. 47 m über NHN auf dem
+  Domberg und 24 m an der Havel. Gebäude werden dabei nicht berücksichtigt, wie bei
+  FMV-Systemen mit Geländemodell üblich: Zielt die Kamera auf den Turm, liegt der gemeldete
+  Bodenpunkt hinter ihm.
+- **Grenzen:** Fassaden sind keine Fotos (LoD2 enthält keine Fassadentexturen). Bäume sind nur
+  im Luftbild enthalten, also flach. Hohe Dächer können im Luftbild um einige Meter versetzt sein,
+  weil normale Orthophotos keine „True Orthophotos“ sind.
+- **Andere Orte:** Jeder Ort in Sachsen-Anhalt funktioniert mit einem eigenen Szenario mit
+  `[scene] type = "geo"` und dem Bezugspunkt unter `[origin]` (Vorlage:
+  `src/dronesim/scenarios/havelberg.toml`). Für andere Bundesländer müsste ein weiterer
+  Datenanbieter ergänzt werden (`src/dronesim/geodata.py`).
+
+**Lizenz und Quellenvermerk:** Geodaten © GeoBasis-DE / LVermGeo ST, lizenziert unter der
+[Datenlizenz Deutschland – Namensnennung – Version 2.0](https://www.govdata.de/dl-de/by-2-0).
+Die Daten werden für die Darstellung verändert (3D-Aufbereitung, Texturierung). Der
+Quellenvermerk wird im Bild unten rechts eingeblendet. Bitte bei einer Weitergabe des Streams
+oder von Aufnahmen beibehalten.
+
 ## Szenarien
 
 ```
 $ dronesim scenarios
 figure8      129.0 s    1548 m  Liegende Acht (600 x 200 m) in 120 m AGL, Kamera starr 35 Grad nach vorne unten
+havelberg    157.1 s    1257 m  Kreisflug um den Havelberger Dom: echte Luftbilder, Gelände und 3D-Gebäudemodell (Geodaten Sachsen-Anhalt)
 orbit         94.2 s     942 m  Kreisflug (r=150 m, 100 m AGL) um einen Zielpunkt, Kamera verfolgt den Zielpunkt, langsamer Zoom
 patrol       179.3 s    2690 m  Rundflug über Wegpunkte (150 m AGL), Kamera schwenkt +/-60 Grad seitlich (Überwachungs-Scan)
 survey       400.4 s    3203 m  Mäander-Vermessungsflug (80 m AGL) mit senkrecht nach unten blickender Kamera (Nadir)
@@ -364,8 +480,8 @@ dronesim snapshot -s patrol --time 42 -o bild.png --json      # Einzelbild + Tel
 
 | Option | Bedeutung |
 |---|---|
-| `-s, --scenario` | Preset-Name oder TOML-Datei |
-| `-o, --output` | Ziel (mehrfach): `rtsp://0.0.0.0:554/drone`, `udp://…`, Datei, `-`, `srt://…` … |
+| `-s, --scenario` | Preset-Name oder TOML-Datei (Standard: `havelberg`, ersatzweise `orbit`) |
+| `-o, --output` | Ziel (mehrfach), Standard `rtsp://0.0.0.0/drone`: `udp://…`, Datei, `-`, `srt://…` … |
 | `--width/--height/--fps` | Bildformat (Standard 1280x720 @ 25; auch `30000/1001`) |
 | `--duration / --loops / --frames` | Laufzeit begrenzen (Standard: endlos) |
 | `--realtime / --no-realtime` | Echtzeit (Standard bei Netzwerk/stdout) oder so schnell wie möglich (reine Datei) |
@@ -426,20 +542,33 @@ Die Suite prüft unter anderem die Kodierung gegen Beispielwerte aus ST 0601, CR
 Transportstream, die Konsistenz von KLV und Sichtkegel (Rekonstruktion wie beim Empfänger),
 dass die Bildmitte tatsächlich das gemeldete Ziel zeigt, und End-to-End mit echtem FFmpeg: ffprobe-
 Erkennung, KLV-Extraktion, PTS-Gleichheit von KLV und Video, Live-UDP und RTSP (TCP und UDP) mit
-FFmpeg als Empfänger, stdout-Pipe. Der RTSP-Server wird zusätzlich auf Protokollebene geprüft. Tests, die FFmpeg brauchen, werden ohne FFmpeg übersprungen.
+FFmpeg als Empfänger, stdout-Pipe. Der RTSP-Server wird zusätzlich auf Protokollebene geprüft. Für
+die 3D-Szene: UTM-Umrechnung gegen PROJ-Referenzwerte, CityGML-Auswertung und Triangulierung,
+Geländeschnitt, der Download-Ablauf (offline gegen einen simulierten Server) und der
+OpenGL-Renderer („Bildmitte zeigt den gemeldeten Punkt“). Für die Anwendung: Steuerung des Feeds
+(Start, Zuschauerzählung, sauberes Beenden über die Anwendung), Einstellungen, Ersatzszenario und
+der Fensteraufbau (wenn Tkinter und eine Anzeige vorhanden sind). Tests, die FFmpeg, OpenGL oder
+Tkinter brauchen, werden ohne diese übersprungen.
 
 ## Projektstruktur
 
 ```
 src/dronesim/
-  cli.py         Kommandozeile (stream, decode, snapshot, scenarios)
+  cli.py         Kommandozeile (stream, decode, snapshot, scenarios, gui)
+  gui.py         Desktop-Anwendung „Drohnenfeed“ (Tkinter): Start/Stopp, Adresse, Vorschau, Protokoll
   scenario.py    Szenario-Datenmodell, TOML-Laden, Presets (scenarios/*.toml)
   trajectory.py  geschlossene Flugbahnen: Kreis, Acht, Wegpunkte (Catmull-Rom, konstante Geschwindigkeit)
   sim.py         Zustand pro Frame: Position, Fluglage, Gimbal, Sichtkegel, Footprint, ST-0601/JSON-Export
   geo.py         WGS84 <-> lokales NED
   attitude.py    Rotationen (Luftfahrtkonvention)
   camera.py      Lochkamera, Eckstrahlen, Bodenschnitt
-  render.py      Bodentextur (Mipmaps), Raycasting-Renderer, HUD, Minikarte
+  render.py      synthetische Bodentextur (Mipmaps), Raycasting-Renderer
+  overlay.py     Einblendungen: Telemetrie, Fadenkreuz, Minikarte mit Sichtkegel, Quellenvermerk
+  render3d.py    OpenGL-Renderer für reale 3D-Szenen (moderngl)
+  geoscene.py    3D-Szene aus Geodaten: Gelände, Gebäude, Luftbilder, Geländeschnitt
+  geodata.py     Download und Zwischenspeicher der Geodaten Sachsen-Anhalt (WMS, WCS, LoD2)
+  citygml.py     LoD2-Gebäudemodelle (CityGML) lesen und triangulieren
+  utm.py         UTM-Umrechnung (ETRS89, Krüger-Reihen)
   klv.py         MISB ST 0601 Encoder/Decoder
   mpegts.py      KLV-Injector (ST 1402) und TS-Demuxer
   encoder.py     FFmpeg-Prozess und Datenfluss
@@ -447,5 +576,10 @@ src/dronesim/
   rtsp.py        eingebauter RTSP-Server (MP2T über RTP, TCP/UDP, mehrere Clients)
   feed.py        Echtzeit-Schleife
   decode.py      KLV aus Datei/UDP/beliebiger FFmpeg-Eingabe lesen
+  assets/        Programmsymbol (PNG/ICO)
 tests/           pytest-Suite
+install-windows.bat, tools/install-windows.ps1   Installation unter Windows 10/11
+install-linux.sh                                 Installation unter Linux Mint/Ubuntu
+start-windows.bat                                Feed ohne Fenster starten (Kommandozeile)
+tools/make_icon.py                               erzeugt das Programmsymbol
 ```

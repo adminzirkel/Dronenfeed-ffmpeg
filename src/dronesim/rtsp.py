@@ -354,6 +354,7 @@ class _Connection(threading.Thread):
             session.stop()
             self.server._remove(session)
             del self.sessions[session.id]
+            self.server.log(f"RTSP: Client {self.peer} getrennt")
         self._respond(200, cseq)
 
 
