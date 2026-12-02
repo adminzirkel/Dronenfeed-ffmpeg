@@ -29,7 +29,7 @@ RESOLUTIONS = {
 }
 
 SCENARIO_LABELS = {
-    "havelberg": "Havelberger Dom – echte Geodaten (3D)",
+    "havelberg": "Havelberger Dom – echte Geodaten (3D, braucht beim ersten Start Internet)",
     "orbit": "Kreisflug – künstliche Landschaft",
     "figure8": "Liegende Acht – künstliche Landschaft",
     "patrol": "Patrouille mit Kameraschwenk – künstliche Landschaft",
@@ -43,7 +43,9 @@ def scenario_choices() -> list[tuple[str, str]]:
     from .scenario import load_preset, preset_names
 
     names = preset_names()
-    ordered = (["havelberg"] if "havelberg" in names else []) + [n for n in names if n != "havelberg"]
+    first = [n for n in ("orbit", "figure8", "patrol", "survey") if n in names]
+    ordered = first + [n for n in names if n not in first and n != "havelberg"] + \
+        (["havelberg"] if "havelberg" in names else [])
     out = []
     for name in ordered:
         label = SCENARIO_LABELS.get(name)
@@ -127,9 +129,25 @@ def preview_target(cfg: BridgeConfig) -> tuple[str, list[str]] | None:
 
 
 def fallback_rtsp_port(cfg: BridgeConfig) -> int:
-    """Port for rtsp_mp2t if 554 cannot be opened (8554, unless rtsp_h264 uses it)."""
-    used = {int(cfg.outputs["rtsp_h264"]["port"])} if cfg.outputs["rtsp_h264"].get("enabled") else set()
+    """Port for the RTSP outputs if 554 cannot be opened (8554 unless another output uses it)."""
+    used = {int(o["port"]) for n, o in cfg.outputs.items() if "port" in o and not n.startswith("rtsp_")}
     return next(p for p in (8554, 8555, 10554) if p not in used)
+
+
+def rtsp_port_changes(cfg: BridgeConfig, old: int, new: int) -> dict:
+    """Config changes that move all RTSP outputs from port ``old`` to ``new`` (they share one server)."""
+    return {f"outputs.{n}": {"port": new} for n in ("rtsp_mp2t", "rtsp_h264") if int(cfg.outputs[n]["port"]) == old}
+
+
+def needs_target(cfg: BridgeConfig, name: str) -> bool:
+    """True if the output sends to a target that still points to this computer (no receiver set yet)."""
+    from .gui_help import option_relevant
+
+    opts = cfg.outputs[name]
+    if "target" not in opts or not option_relevant(name, "target", opts):
+        return False
+    host = str(opts["target"]).rsplit(":", 1)[0].strip("[]")
+    return host in ("", "127.0.0.1", "localhost", "::1")
 
 
 def base_command() -> list[str]:
@@ -406,7 +424,7 @@ class OptionsDialog:
     Only the fields that matter for the chosen mode are shown (e.g. no port for CoT over UDP).
     """
 
-    def __init__(self, app: "App", name: str) -> None:
+    def __init__(self, app: "App", name: str, hint: str = "") -> None:
         import tkinter as tk
         from tkinter import ttk
 
@@ -430,8 +448,10 @@ class OptionsDialog:
         ttk.Label(body, text=f"Einstellungen: {cls.title}", style="CardH2.TLabel").grid(row=0, column=0, sticky="w")
         ttk.Label(body, text=OUTPUT_HELP[name]["short"], style="CardDim.TLabel", wraplength=560).grid(
             row=1, column=0, sticky="w", pady=(2, 8))
-        if app.ctl.running:
-            ttk.Label(body, text="Der Feed läuft: Änderungen gelten beim nächsten Start.", style="Error.TLabel").grid(
+        notes = ([hint] if hint else []) + (["Der Feed läuft: Änderungen gelten beim nächsten Start."]
+                                            if app.ctl.running else [])
+        if notes:
+            ttk.Label(body, text="\n".join(notes), style="Error.TLabel", wraplength=560, justify="left").grid(
                 row=2, column=0, sticky="w", pady=(0, 6))
         self.scroll = ScrollFrame(body, p, bg=p["card"], style="Inner.TFrame", fit_width=False)
         self.scroll.outer.grid(row=3, column=0, sticky="nsew")
@@ -761,7 +781,7 @@ class App:
     def _build_outputs(self, frame) -> None:
         tk, ttk, p, f = self.tk, self.ttk, self.p, self.f
         from .gui_help import CHIP_COLORS, OUTPUT_HELP
-        from .gui_theme import Chip, Pill, ScrollFrame, Toggle, mix
+        from .gui_theme import Chip, Pill, ScrollFrame, Toggle, mix  # noqa: F401
 
         head = self._section_head(frame, "Ausgaben", "Schalter = Ausgabe beim nächsten Start aktiv. Adresse mit dem "
                                   "Kopier-Knopf übernehmen und in SitaWare HQ eintragen.")
@@ -801,9 +821,30 @@ class App:
         frame.rowconfigure(2, weight=1)
         scroll.inner.columnconfigure(0, weight=1)
         self.cards: dict[str, dict] = {}
-        for i, row in enumerate(output_rows(self.cfg)):
+        rows = output_rows(self.cfg)
+        main = [r for r in rows if OUTPUT_HELP[r["name"]].get("group") == "sitaware"]
+        more = [r for r in rows if r not in main]
+        ttk.Label(scroll.inner, text="FÜR SITAWARE HQ  ·  RTSP, RTMP, UDP-FEED-DRIVER", style="Dim.TLabel",
+                  font=f.tiny_bold).grid(row=0, column=0, sticky="w", pady=(0, 6))
+        main_box = ttk.Frame(scroll.inner)
+        main_box.grid(row=1, column=0, sticky="ew")
+        main_box.columnconfigure(0, weight=1)
+        self.more_shown = any(r["enabled"] for r in more)
+        self.more_head = tk.Label(scroll.inner, text="", font=f.tiny_bold, bg=p["bg"], fg=p["dim"], cursor="hand2",
+                                  anchor="w")
+        self.more_head.grid(row=2, column=0, sticky="w", pady=(10, 6))
+        self.more_head.bind("<Button-1>", lambda e: self.toggle_more())
+        self.tip(self.more_head, "CoT, SRT, JSON und KLV: laut Rückmeldung nicht für die Videoeinbindung in "
+                                 "SitaWare HQ. Bleiben bis zur Entscheidung verfügbar.")
+        self.more_box = ttk.Frame(scroll.inner)
+        self.more_box.grid(row=3, column=0, sticky="ew")
+        self.more_box.columnconfigure(0, weight=1)
+        self._more_count = len(more)
+        self._update_more()
+        for i, row in enumerate(main + more):
             name = row["name"]
-            card = ttk.Frame(scroll.inner, style="Card.TFrame", padding=(14, 10))
+            parent = main_box if row in main else self.more_box
+            card = ttk.Frame(parent, style="Card.TFrame", padding=(14, 10))
             card.grid(row=i, column=0, sticky="ew", pady=(0, 8), padx=(0, 4))
             card.columnconfigure(1, weight=1)
             toggle = Toggle(card, p, row["enabled"], command=lambda v, n=name: self.set_enabled(n, v),
@@ -1164,6 +1205,19 @@ class App:
             self.build()
             self.show("source")
 
+    def _update_more(self) -> None:
+        arrow = "▾" if self.more_shown else "▸"
+        self.more_head.configure(text=f"{arrow}  WEITERE AUSGABEN ({self._more_count})  ·  NICHT FÜR DIE "
+                                      "VIDEOEINBINDUNG IN SITAWARE HQ")
+        if self.more_shown:
+            self.more_box.grid()
+        else:
+            self.more_box.grid_remove()
+
+    def toggle_more(self) -> None:
+        self.more_shown = not self.more_shown
+        self._update_more()
+
     def hide_intro(self) -> None:
         if self.save_config({"app": {"show_intro": False}}):
             self.build()
@@ -1183,6 +1237,10 @@ class App:
         if self.save_config({f"outputs.{name}": {"enabled": bool(value)}}):
             self.flash(f"{name} {'eingeschaltet' if value else 'ausgeschaltet'} (gilt beim nächsten Start)")
             self.refresh()
+            if value and needs_target(self.cfg, name):
+                self.open_options(name, hint="Bitte das Ziel eintragen: IP-Adresse des SitaWare-Rechners und Port "
+                                             "(SitaWare UDP-Feed-Driver: 12345). Sonst gehen die Daten nur an "
+                                             "diesen Rechner.")
         else:
             self.cards[name]["toggle"].set(not value)
 
@@ -1270,13 +1328,13 @@ class App:
             image=self._icon("copy", self.p["text"])))
         self.flash(f"Adresse kopiert: {text}")
 
-    def open_options(self, name: str) -> None:
+    def open_options(self, name: str, hint: str = "") -> None:
         if self.dialog is not None:
             try:
                 self.dialog.close()
             except Exception:  # noqa: BLE001
                 pass
-        self.dialog = OptionsDialog(self, name)
+        self.dialog = OptionsDialog(self, name, hint=hint)
 
     def preview(self) -> None:
         from .encoder import find_tool
@@ -1468,8 +1526,8 @@ class App:
                     f"es richtet die Berechtigung ein.\n\nOder als Ausweichlösung Port {alt} verwenden.")
         else:
             hint = f"Port 554 konnte nicht geöffnet werden. Als Ausweichlösung Port {alt} verwenden?"
-        if messagebox.askyesno(APP_NAME, hint + f"\n\nRTSP (MPEG-TS mit KLV) jetzt auf Port {alt} umstellen?"):
-            if self.save_config({"outputs.rtsp_mp2t": {"port": alt}}):
+        if messagebox.askyesno(APP_NAME, hint + f"\n\nRTSP-Ausgaben jetzt auf Port {alt} umstellen?"):
+            if self.save_config(rtsp_port_changes(self.cfg, 554, alt)):
                 self.refresh_addresses()
                 self.stop()
                 self.root.after(2500, self.start)

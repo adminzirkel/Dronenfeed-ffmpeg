@@ -22,42 +22,46 @@ OUTPUT_HELP: dict[str, dict] = {
         "notes": ["Port 554 (Standard für RTSP). Unter Windows sind keine Administratorrechte nötig.",
                   "Programme, die per RTSP nur reines H.264 verstehen, zeigen hier nichts an. Dann "
                   "„RTSP (nur H.264-Video)“ testen."],
+        "group": "sitaware",
     },
     "rtsp_h264": {
         "chips": ["VIDEO"],
         "short": "Nur Video über RTSP, wie bei einer IP-Kamera. Ohne Positionsdaten.",
         "what": ("Derselbe RTSP-Server, aber nur das H.264-Video (RFC 6184), so wie es IP-Kameras liefern. "
-                 "Keine Metadaten. Läuft auf Port 8554, damit er neben dem Standardweg laufen kann."),
-        "sitaware": ("Testen, wenn der Standardweg kein Bild bringt. Die Position kann dann zusätzlich über "
-                     "„Cursor on Target“ kommen."),
-        "notes": ["Keine Position im Stream."],
+                 "Keine Metadaten. Gleicher Port 554 wie der Standardweg, aber eigener Pfad: …/drone-h264."),
+        "sitaware": "Testen, wenn der Standardweg kein Bild bringt. Adresse kopieren und als RTSP-Quelle eintragen.",
+        "notes": ["Keine Position im Stream.", "Beide RTSP-Wege können gleichzeitig laufen (ein Port, zwei Pfade)."],
+        "group": "sitaware",
     },
     "udp_ts_klv": {
         "chips": ["VIDEO", "KLV"],
-        "short": "Video mit Positionsdaten per UDP an einen Empfänger oder eine Multicast-Gruppe.",
+        "short": "Video mit Positionsdaten per UDP, für den UDP-Feed-Driver von SitaWare HQ (Port 12345).",
         "what": ("Der Transportstrom (Video + KLV) wird per UDP an die eingetragene Adresse gesendet: an einen "
-                 "einzelnen Rechner (Unicast) oder an eine Multicast-Gruppe, z. B. 239.1.1.1:5000. Das ist der "
+                 "einzelnen Rechner (Unicast) oder an eine Multicast-Gruppe, z. B. 239.1.1.1:12345. Das ist der "
                  "klassische Weg nach STANAG 4609."),
-        "sitaware": ("In den Einstellungen (Zahnrad) als Ziel die IP-Adresse des SitaWare-Rechners und einen Port "
-                     "eintragen. In SitaWare HQ eine UDP-Videoquelle mit diesem Port einrichten."),
-        "notes": ["Wir senden, SitaWare empfängt: Auf dem SitaWare-Rechner muss der Port in der Firewall frei sein.",
-                  "Multicast muss im Netz erlaubt sein."],
+        "sitaware": ("In den Einstellungen (Zahnrad) als Ziel die IP-Adresse des SitaWare-Rechners und Port 12345 "
+                     "eintragen. In SitaWare HQ den UDP-Feed-Driver auf diesen Port einstellen."),
+        "notes": ["Wir senden, SitaWare empfängt: Auf dem SitaWare-Rechner muss Port 12345 (UDP) frei sein.",
+                  "Welches Format der UDP-Feed-Driver genau erwartet, zeigt der Test (offener Punkt)."],
+        "group": "sitaware",
     },
     "srt": {
         "chips": ["VIDEO", "KLV"],
         "short": "Video mit Positionsdaten über SRT (verlustarm über unsichere Netze).",
         "what": ("SRT überträgt den Transportstrom mit Fehlerkorrektur. Standard: Die Gegenstelle verbindet sich "
                  "hierher (Listener). Alternativ verbindet sich dronebridge zur Gegenstelle (Caller)."),
-        "sitaware": "Nur testen, wenn SitaWare HQ SRT als Videoquelle anbietet.",
+        "sitaware": "Laut Rückmeldung nimmt SitaWare HQ für Feeds RTSP, RTMP und UDP an, nicht SRT.",
         "notes": ["Im Listener-Modus kann sich genau eine Gegenstelle verbinden.", "Port 9000 (UDP)."],
+        "group": "weitere",
     },
     "rtmp_video": {
         "chips": ["VIDEO"],
         "short": "Nur Video über RTMP. RTMP kann keine Positionsdaten transportieren.",
         "what": ("FFmpeg stellt das Video als RTMP-Stream bereit (ohne Neukodierung). Standard: Die Gegenstelle "
                  "holt den Stream ab. Alternativ sendet dronebridge an einen RTMP-Server („push“)."),
-        "sitaware": "Testen, wenn SitaWare HQ RTMP als Videoquelle anbietet. Bild erscheint nach 1–2 Sekunden.",
+        "sitaware": "Adresse kopieren und in SitaWare HQ als RTMP-Quelle eintragen. Bild erscheint nach 1–2 Sekunden.",
         "notes": ["Keine Position im Stream.", "Port 1935."],
+        "group": "sitaware",
     },
     "cot": {
         "chips": ["POSITION"],
@@ -69,6 +73,7 @@ OUTPUT_HELP: dict[str, dict] = {
         "notes": ["Kein Video. Für Video zusätzlich einen Videoweg einschalten.",
                   "Höhe: CoT erwartet Höhe über dem Ellipsoid. Geoidhöhe für das Einsatzgebiet eintragen "
                   "(Deutschland etwa 36–50 m)."],
+        "group": "weitere",
     },
     "json_udp": {
         "chips": ["TELEMETRIE"],
@@ -77,6 +82,7 @@ OUTPUT_HELP: dict[str, dict] = {
                  "Bildausschnitt als GeoJSON."),
         "sitaware": "Für SitaWare HQ voraussichtlich nicht nötig. Hilfreich zum Prüfen und für eigene Programme.",
         "notes": [],
+        "group": "weitere",
     },
     "klv_udp": {
         "chips": ["KLV"],
@@ -84,6 +90,7 @@ OUTPUT_HELP: dict[str, dict] = {
         "what": "Ein KLV-Paket pro Videobild als UDP-Datagramm, ohne Video.",
         "sitaware": "Nur testen, wenn SitaWare HQ Metadaten getrennt vom Video annehmen kann.",
         "notes": [],
+        "group": "weitere",
     },
 }
 
@@ -95,8 +102,8 @@ OPTION_INFO: dict[str, dict] = {
     "port": {"label": "Port", "help": "Netzwerk-Port dieses Ausgangs (1–65535)."},
     "path": {"label": "Pfad", "help": "Pfad in der Adresse, z. B. /drone."},
     "target": {"label": "Ziel (IP:Port)",
-               "help": "Wohin gesendet wird: IP-Adresse des SitaWare-Rechners und Port, z. B. 192.168.1.20:5000. "
-                       "Multicast z. B. 239.1.1.1:5000."},
+               "help": "Wohin gesendet wird: IP-Adresse des SitaWare-Rechners und Port, z. B. 192.168.1.20:12345. "
+                       "Multicast z. B. 239.1.1.1:12345."},
     "ttl": {"label": "Multicast-TTL", "help": "Bei Multicast: wie viele Router das Paket passieren darf.",
             "advanced": True},
     "pkt_size": {"label": "Paketgröße (Bytes)", "help": "UDP-Nutzlast, Vielfaches von 188. Standard 1316.",
@@ -214,7 +221,7 @@ def validate_options(output: str, values: dict) -> dict[str, str]:
             if not host or not 1 <= port <= 65535:
                 raise ValueError
         except ValueError:
-            errors["target"] = "Format IP:Port, z. B. 192.168.1.20:5000"
+            errors["target"] = "Format IP:Port, z. B. 192.168.1.20:12345"
     if output == "rtmp_video" and values.get("mode") == "push" and not str(values.get("url", "")).startswith(
             ("rtmp://", "rtmps://")):
         errors["url"] = "bei „push“ nötig, beginnt mit rtmp://"
@@ -233,10 +240,9 @@ def validate_options(output: str, values: dict) -> dict[str, str]:
 # ("note", text) highlighted hint, ("code", text) address/command.
 
 QUICKSTART_STEPS = [
-    "Ausgaben wählen: In „Ausgaben“ die Wege einschalten, die getestet werden sollen. Für den Anfang reicht "
-    "„RTSP (MPEG-TS mit KLV)“; für die Position auf der Karte zusätzlich „Cursor on Target“.",
-    "Ziel eintragen: Bei Wegen, die an SitaWare senden (UDP, CoT), über das Zahnrad die IP-Adresse des "
-    "SitaWare-Rechners eintragen.",
+    "Ausgaben wählen: In „Ausgaben“ die Wege einschalten, die getestet werden sollen. SitaWare HQ nimmt "
+    "RTSP, RTMP und UDP an; beide RTSP-Wege und RTMP sind schon eingeschaltet.",
+    "Ziel eintragen: Für UDP über das Zahnrad die IP-Adresse des SitaWare-Rechners eintragen (Port 12345).",
     "Selbsttest: Im Bereich „Selbsttest“ prüfen lassen, ob jeder Weg technisch funktioniert.",
     "Start: Oben rechts auf „Start“. Der Status jeder Ausgabe wird grün, sobald Daten fließen bzw. jemand verbunden ist.",
     "In SitaWare HQ einbinden: Adresse mit dem Kopier-Knopf übernehmen und in SitaWare HQ als Quelle eintragen.",
@@ -263,9 +269,10 @@ def topics() -> list[tuple[str, str, list]]:
             ("bullets", [f"{MODULES[n].title}: {OUTPUT_HELP[n]['short']}" for n in MODULES]),
             ("h2", "Empfohlene Reihenfolge für den Test"),
             ("steps", ["RTSP (MPEG-TS mit KLV): Bild und Position in einem Stream.",
-                       "UDP (MPEG-TS mit KLV): derselbe Inhalt, von uns an SitaWare gesendet.",
-                       "Cursor on Target: Position auf der Karte, unabhängig vom Video.",
-                       "Nur wenn bisher kein Bild kam: RTSP (nur H.264-Video) oder RTMP."]),
+                       "UDP (MPEG-TS mit KLV) an den UDP-Feed-Driver: derselbe Inhalt, von uns an SitaWare gesendet.",
+                       "RTSP (nur H.264-Video) und RTMP: nur Bild, falls die Wege mit KLV kein Bild bringen."]),
+            ("note", "Laut Rückmeldung nimmt SitaWare HQ Feeds per RTSP (Port 554), RTMP (Port 1935) und "
+                     "UDP-Feed-Driver (Port 12345) an. Die übrigen Ausgaben stehen unter „Weitere Ausgaben“."),
         ]),
     ]
     for name, cls in MODULES.items():
@@ -293,14 +300,15 @@ def topics() -> list[tuple[str, str, list]]:
         ("netzwerk", "Netzwerk und Firewall", [
             ("h", "Netzwerk und Firewall"),
             ("p", "Es gibt zwei Arten von Ausgaben:"),
-            ("bullets", ["Abholen (RTSP, SRT-Listener, RTMP-listen, CoT tcp_listen): SitaWare verbindet sich zu "
-                         "diesem Rechner. Die angezeigte Adresse enthält die IP dieses Rechners.",
-                         "Senden (UDP, CoT udp/tcp): dronebridge sendet an die eingetragene Ziel-Adresse. "
-                         "Dort muss der SitaWare-Rechner stehen."]),
+            ("bullets", ["Abholen (RTSP, RTMP): SitaWare verbindet sich zu diesem Rechner. Die angezeigte Adresse "
+                         "enthält die IP dieses Rechners.",
+                         "Senden (UDP): dronebridge sendet an die eingetragene Ziel-Adresse. Dort muss der "
+                         "SitaWare-Rechner stehen (Port 12345). Multicast ist möglich, z. B. 239.1.1.1:12345."]),
             ("h2", "Firewall"),
             ("p", "Beim ersten Start fragt Windows eventuell nach dem Netzwerkzugriff: „Zugriff zulassen“ wählen. "
-                  "Benötigte Ports: RTSP 554 und 8554 (TCP), RTMP 1935 (TCP), SRT 9000 (UDP), CoT 8087 (TCP, nur bei "
-                  "tcp_listen). Für UDP-Ausgaben muss der Port auf dem Empfänger frei sein."),
+                  "Benötigte Ports auf diesem Rechner: RTSP 554 (TCP, beide RTSP-Wege), RTMP 1935 (TCP). "
+                  "UDP 12345 muss auf dem SitaWare-Rechner frei sein. Weitere Ausgaben: SRT 9000 (UDP), "
+                  "CoT 8087 (TCP, nur bei tcp_listen)."),
             ("note", "Die Ausgaben haben keine Anmeldung und keine Verschlüsselung. Zugriff über die Firewall "
                      "begrenzen."),
             ("h2", "Bindeadresse"),

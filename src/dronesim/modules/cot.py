@@ -243,7 +243,9 @@ class _TcpServer:
                 self.log("CoT: Client getrennt")
 
     def close(self) -> None:
-        self._sock.close()
+        from ..rtsp import close_listener
+
+        close_listener(self._sock)
         with self._lock:
             for c in self._clients:
                 c.close()

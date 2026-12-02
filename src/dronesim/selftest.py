@@ -332,6 +332,14 @@ class Probe:
         self.ffprobe = tools.get("ffprobe")
         self.tmpdir = tmpdir
         self.seconds = seconds
+        #: real port -> test port, shared by all probes of one run (outputs sharing a port keep sharing it)
+        self.port_map: dict[tuple[str, int], int] = {}
+
+    def test_port(self, kind: str, real_port: int) -> int:
+        key = (kind, int(real_port))
+        if key not in self.port_map:
+            self.port_map[key] = free_port(socket.SOCK_STREAM if kind == "tcp" else socket.SOCK_DGRAM)
+        return self.port_map[key]
 
     def prepare(self) -> None:
         """Change ``self.options`` in place."""
@@ -351,7 +359,7 @@ class Probe:
 
 class RtspMp2tProbe(Probe):
     def prepare(self) -> None:
-        self.options["port"] = free_port()
+        self.options["port"] = self.test_port("tcp", self.options["port"])
         self.url = f"rtsp://127.0.0.1:{self.options['port']}/{str(self.options['path']).strip('/')}"
 
     def check(self) -> list[Check]:
@@ -370,7 +378,7 @@ class RtspMp2tProbe(Probe):
 
 class RtspH264Probe(Probe):
     def prepare(self) -> None:
-        self.options["port"] = free_port()
+        self.options["port"] = self.test_port("tcp", self.options["port"])
         self.url = f"rtsp://127.0.0.1:{self.options['port']}/{str(self.options['path']).strip('/')}"
 
     def check(self) -> list[Check]:
@@ -666,10 +674,12 @@ def run_selftest(cfg: BridgeConfig, names: list[str], *, seconds: float = 5.0, r
     tmpdir = Path(tmp.name)
     probes: list[Probe] = []
     proc = None
+    port_map: dict[tuple[str, int], int] = {}
     try:
         for name in names:
             opts = {**test_cfg.outputs[name], "enabled": True}
             probe = PROBES[name](name, opts, tools, tmpdir, seconds)
+            probe.port_map = port_map
             probe.prepare()
             test_cfg.outputs[name] = opts
             probes.append(probe)

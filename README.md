@@ -39,12 +39,16 @@ parallel laufen. Quelle ist vorerst der Simulator.
 | Modul | Inhalt | Standard-Adresse |
 |---|---|---|
 | `rtsp_mp2t` (an) | RTSP, MPEG-TS mit H.264 + KLV | `rtsp://<IP>/drone` |
-| `rtsp_h264` | RTSP, nur H.264-Video (wie eine IP-Kamera) | `rtsp://<IP>:8554/drone` |
-| `udp_ts_klv` | MPEG-TS mit KLV per UDP (Unicast/Multicast) | `udp://<Ziel>:5000` |
-| `srt` | MPEG-TS mit KLV über SRT | `srt://<IP>:9000` |
-| `rtmp_video` | RTMP, nur Video | `rtmp://<IP>/live/drone` |
+| `rtsp_h264` (an) | RTSP, nur H.264-Video (wie eine IP-Kamera), gleicher Port 554 | `rtsp://<IP>/drone-h264` |
+| `rtmp_video` (an) | RTMP, nur Video | `rtmp://<IP>/live/drone` |
+| `udp_ts_klv` | MPEG-TS mit KLV per UDP (UDP-Feed-Driver, Unicast/Multicast) | `udp://<Ziel>:12345` |
 | `cot` | Cursor on Target (XML): Position, Kamerarichtung, Sichtfeld-Polygon | `udp://<Ziel>:6969` |
+| `srt` | MPEG-TS mit KLV über SRT | `srt://<IP>:9000` |
 | `json_udp` / `klv_udp` | Telemetrie als JSON bzw. rohes KLV per UDP | `udp://<Ziel>:6000` / `:6001` |
+
+SitaWare HQ nimmt laut Rückmeldung Feeds per RTSP (554), RTMP (1935) und UDP-Feed-Driver (12345) an;
+das sind die ersten vier Zeilen. Standardszenario ist `orbit` (künstliche Landschaft, ohne Geodaten,
+offline).
 
 ```
 dronebridge outputs          # aktive Ausgaben und Adressen

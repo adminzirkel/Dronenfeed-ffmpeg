@@ -7,11 +7,11 @@ from .cot import CotModule
 from .telemetry import JsonUdpModule, KlvUdpModule
 from .video import RtmpVideoModule, RtspH264Module, RtspMp2tModule, SrtModule, UdpTsKlvModule
 
-#: all modules in display order
+#: all modules in display order (first the feed types SitaWare HQ accepts: RTSP, RTMP, UDP)
 MODULES: dict[str, type[OutputModule]] = {
     cls.name: cls
-    for cls in (RtspMp2tModule, RtspH264Module, UdpTsKlvModule, SrtModule, RtmpVideoModule, CotModule,
-                JsonUdpModule, KlvUdpModule)
+    for cls in (RtspMp2tModule, RtspH264Module, RtmpVideoModule, UdpTsKlvModule,  # accepted by SitaWare HQ
+                CotModule, SrtModule, JsonUdpModule, KlvUdpModule)
 }
 
 

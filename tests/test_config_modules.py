@@ -17,6 +17,8 @@ from dronesim.modules import MODULES, ModuleHub, build_modules
 from dronesim.modules.base import STATE_ERROR, STATE_RUNNING, ModuleContext, OutputModule, ProcessFeeder
 from dronesim.mpegts import TsDemuxer
 
+from cfgutil import isolated
+
 SMALL = ["--width", "320", "--height", "180", "--texture-size", "512", "--threads", "2"]
 
 
@@ -36,7 +38,7 @@ def test_shipped_config_matches_defaults():
     for name in shipped.outputs:
         assert shipped.outputs[name] == default.outputs[name], name
     assert set(shipped.outputs) == set(MODULES)
-    assert shipped.enabled_outputs() == ["rtsp_mp2t"]
+    assert shipped.enabled_outputs() == ["rtsp_mp2t", "rtsp_h264", "rtmp_video"]
 
 
 def test_config_errors():
@@ -62,7 +64,7 @@ def test_save_and_reload(tmp_path):
     again = BridgeConfig.load(path)
     assert again.source.scenario == "orbit" and again.video.width == 960 and again.network.bind == "127.0.0.1"
     assert again.outputs == cfg.outputs
-    assert again.enabled_outputs() == ["rtsp_mp2t", "udp_ts_klv"]
+    assert again.enabled_outputs() == ["rtsp_mp2t", "rtsp_h264", "rtmp_video", "udp_ts_klv"]
 
 
 def test_default_config_path_env(monkeypatch, tmp_path):
@@ -115,7 +117,8 @@ def test_module_addresses():
     cfg.outputs["rtsp_mp2t"]["port"] = 8554
     mods = {m.name: m for m in build_modules(cfg, ModuleContext(bind="10.1.2.3"), list(MODULES))}
     assert mods["rtsp_mp2t"].addresses() == ["rtsp://10.1.2.3:8554/drone"]
-    assert mods["udp_ts_klv"].addresses() == ["udp://127.0.0.1:5000"]
+    assert mods["udp_ts_klv"].addresses() == ["udp://127.0.0.1:12345"]
+    assert mods["rtsp_h264"].addresses() == ["rtsp://10.1.2.3/drone-h264"]
     assert mods["srt"].addresses() == ["srt://10.1.2.3:9000"]
     assert "listener" in mods["srt"].url()
 
@@ -177,7 +180,7 @@ def test_process_feeder_respawns(tmp_path):
 def test_run_with_several_modules(tmp_path):
     rtsp, udp, js, kl = free_port(), free_port(socket.SOCK_DGRAM), free_port(socket.SOCK_DGRAM), free_port(socket.SOCK_DGRAM)
     cfg = tmp_path / "c.toml"
-    cfg.write_text(textwrap.dedent(f"""
+    cfg.write_text(isolated(f"""
         [source]
         scenario = "orbit"
         [network]
@@ -194,7 +197,7 @@ def test_run_with_several_modules(tmp_path):
         [outputs.klv_udp]
         enabled = true
         target = "127.0.0.1:{kl}"
-    """))
+    """))  # isolated: only these four outputs
     socks = {}
     for name, port in (("udp", udp), ("json", js), ("klv", kl)):
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -268,7 +271,7 @@ def test_run_without_enabled_outputs(tmp_path, capsys):
     from dronesim.cli import main
 
     cfg = tmp_path / "c.toml"
-    cfg.write_text("[outputs.rtsp_mp2t]\nenabled = false\n")
+    cfg.write_text(isolated("[outputs.rtsp_mp2t]\nenabled = false\n"))
     assert main(["run", "-c", str(cfg), "-s", "orbit", "--frames", "1"]) == 1
     assert "Keine Ausgabe aktiviert" in capsys.readouterr().err
 
@@ -328,4 +331,4 @@ def test_update_file_validates_and_applies(tmp_path):
     fresh = BridgeConfig.default()
     fresh.path = tmp_path / "neu.toml"
     fresh.update_file({"outputs.srt": {"enabled": True}})
-    assert BridgeConfig.load(tmp_path / "neu.toml").enabled_outputs() == ["rtsp_mp2t", "srt"]
+    assert BridgeConfig.load(tmp_path / "neu.toml").enabled_outputs() == ["rtsp_mp2t", "rtsp_h264", "rtmp_video", "srt"]

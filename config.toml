@@ -10,7 +10,8 @@
 
 [source]
 type = "sim"              # Quelle. Bisher nur "sim" (Simulator); weitere ab Phase 3
-scenario = "havelberg"    # Szenario des Simulators (dronebridge scenarios)
+scenario = "orbit"        # Szenario des Simulators: orbit/figure8/patrol/survey (künstlich, offline),
+                          # havelberg = echte Geodaten (braucht beim ersten Start Internet)
 
 [video]
 width = 1280
@@ -32,39 +33,36 @@ show_intro = true         # Hinweis "Erste Schritte" in der Anwendung zeigen
 
 # ---------------------------------------------------------------------------
 # Ausgabe-Module. Jede Ausgabe einzeln mit enabled = true/false schalten.
-# Welche davon SitaWare HQ annimmt, ermittelt der Selbsttest + das Ergebnisblatt.
+# SitaWare HQ nimmt Feeds per RTSP (Port 554), RTMP (Port 1935) und UDP-Feed-Driver
+# (Port 12345) an. Welche Variante Bild und Position zeigt, ermittelt der Test
+# (Selbsttest + Ergebnisblatt).
 # ---------------------------------------------------------------------------
 
 [outputs.rtsp_mp2t]       # RTSP-Server, MPEG-TS mit H.264 und KLV (Metadaten) über RTP
 enabled = true
 port = 554
-path = "/drone"
+path = "/drone"           # Adresse: rtsp://<IP>/drone
 
-[outputs.rtsp_h264]       # RTSP-Server, nur H.264-Video über RTP (ohne Metadaten), wie eine IP-Kamera
-enabled = false
-port = 8554
-path = "/drone"
-
-[outputs.udp_ts_klv]      # MPEG-TS mit H.264 und KLV per UDP (Unicast oder Multicast, z. B. 239.1.1.1:5000)
-enabled = false
-target = "127.0.0.1:5000" # Ziel: IP des Empfängers (SitaWare-Rechner) und Port
-ttl = 1                   # bei Multicast: Anzahl Router-Sprünge
-pkt_size = 1316
-
-[outputs.srt]             # MPEG-TS mit H.264 und KLV über SRT
-enabled = false
-mode = "listener"         # listener = Gegenstelle verbindet sich hierher, caller = wir verbinden uns zu target
-port = 9000               # bei listener
-target = ""               # bei caller: "host:port"
-latency_ms = 200
+[outputs.rtsp_h264]       # RTSP, nur H.264-Video (ohne Metadaten), wie eine IP-Kamera.
+enabled = true            # Gleicher Port wie oben, eigener Pfad: rtsp://<IP>/drone-h264
+port = 554
+path = "/drone-h264"
 
 [outputs.rtmp_video]      # RTMP, nur Video (RTMP/FLV kann kein KLV transportieren)
-enabled = false
+enabled = true
 mode = "listen"           # listen = Gegenstelle holt rtmp://<IP>/live/drone ab, push = wir senden an url
 port = 1935               # bei listen
 app = "live"
 stream = "drone"
 url = ""                  # bei push: z. B. "rtmp://server:1935/live/drone"
+
+[outputs.udp_ts_klv]      # MPEG-TS mit H.264 und KLV per UDP (für den UDP-Feed-Driver von SitaWare HQ)
+enabled = false           # erst einschalten, wenn target stimmt
+target = "127.0.0.1:12345" # Ziel: IP des SitaWare-Rechners und Port (Multicast möglich, z. B. 239.1.1.1:12345)
+ttl = 1                   # bei Multicast: Anzahl Router-Sprünge
+pkt_size = 1316
+
+# --- weitere Ausgaben (laut Rückmeldung nicht für die Videoeinbindung in SitaWare HQ) ---
 
 [outputs.cot]             # Cursor on Target (CoT-XML): Position der Drohne, Kamerarichtung, Sichtfeld als Polygon
 enabled = false
@@ -80,6 +78,13 @@ view_polygon = "footprint" # footprint = Bildausschnitt am Boden, cone = Sichtke
 spi = true                # Bildmitte als eigener Punkt (b-m-p-s-p-i)
 geoid_undulation_m = 0.0  # Geoidhöhe N: CoT erwartet Höhe über Ellipsoid = MSL + N (Deutschland etwa 36-50 m)
 video_url = ""            # optional: Videoadresse, die in der Meldung mitgeschickt wird (<__video url=...>)
+
+[outputs.srt]             # MPEG-TS mit H.264 und KLV über SRT
+enabled = false
+mode = "listener"         # listener = Gegenstelle verbindet sich hierher, caller = wir verbinden uns zu target
+port = 9000               # bei listener
+target = ""               # bei caller: "host:port"
+latency_ms = 200
 
 [outputs.json_udp]        # JSON-Telemetrie je Bild (Position, Lage, Sichtkegel als GeoJSON) per UDP
 enabled = false

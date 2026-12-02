@@ -12,6 +12,48 @@ from .base import (STATE_READY, STATE_RUNNING, ModuleContext, OutputModule, Proc
                    free_local_port, tcp_listener)
 
 
+_RTSP_SERVERS: dict[tuple[str, int], dict] = {}  # (bind, port) -> {"server": RtspServer, "paths": set}
+_RTSP_LOCK = threading.Lock()
+
+
+def acquire_rtsp(bind: str, port: int, path: str, media: str, log):
+    """RTSP server for ``bind:port`` with ``path`` added; RTSP outputs on the same port share one server."""
+    from ..rtsp import RtspServer, _norm_path
+
+    path = _norm_path(path)
+    if not path:
+        raise ValueError("RTSP-Pfad darf nicht leer sein, z. B. /drone")
+    with _RTSP_LOCK:
+        entry = _RTSP_SERVERS.get((bind, port)) if port else None  # port 0 = any free port, never shared
+        if entry is None:
+            server = RtspServer(bind, port, path, log=log, media=media)
+            server.start()
+            _RTSP_SERVERS[(bind, server.port)] = {"server": server, "paths": {path}}
+            return server
+        if path in entry["paths"]:
+            raise ValueError(f"RTSP-Pfad {path} auf Port {port} wird schon von einer anderen RTSP-Ausgabe genutzt. "
+                             "Bitte einen anderen Pfad wählen.")
+        entry["server"].add_mount(path, media)
+        entry["paths"].add(path)
+        return entry["server"]
+
+
+def release_rtsp(bind: str, port: int, path: str) -> None:
+    from ..rtsp import _norm_path
+
+    path = _norm_path(path)
+    with _RTSP_LOCK:
+        entry = _RTSP_SERVERS.get((bind, port))
+        if entry is None or path not in entry["paths"]:
+            return
+        entry["paths"].discard(path)
+        if entry["paths"]:
+            entry["server"].remove_mount(path)
+        else:
+            entry["server"].close()
+            del _RTSP_SERVERS[(bind, port)]
+
+
 class RtspMp2tModule(OutputModule):
     """Built-in RTSP server, MPEG-TS (H.264 + synchronous KLV) over RTP."""
 
@@ -25,23 +67,23 @@ class RtspMp2tModule(OutputModule):
     def __init__(self, options, ctx: ModuleContext) -> None:
         super().__init__(options, ctx)
         self.server = None
+        self.path = "/" + str(self.options["path"]).strip("/")
+        self._key = (ctx.bind, int(self.options["port"]))
 
     def start(self) -> None:
-        from ..rtsp import RtspServer
-
-        self.server = RtspServer(self.ctx.bind, int(self.options["port"]), str(self.options["path"]),
-                                 log=self.ctx.log, media=self.media)
-        self.server.start()
+        self.server = acquire_rtsp(self.ctx.bind, int(self.options["port"]), self.path, self.media, self.ctx.log)
+        self._key = (self.ctx.bind, self.server.port)
         self.state = STATE_READY
 
     def write_ts(self, data: bytes) -> None:
-        self.server.broadcast(data)
-        self.state = STATE_RUNNING if self.server.clients else STATE_READY
-        self.detail = "" if self.server.clients else "wartet auf Zuschauer"
+        self.server.broadcast(data, self.path)
+        n = self.server.clients_for(self.path)
+        self.state = STATE_RUNNING if n else STATE_READY
+        self.detail = "" if n else "wartet auf Zuschauer"
 
     def stop(self) -> None:
         if self.server is not None:
-            self.server.close()
+            release_rtsp(self._key[0], self._key[1], self.path)
             self.server = None
         super().stop()
 
@@ -51,17 +93,18 @@ class RtspMp2tModule(OutputModule):
         return [f"rtsp://{display_host(self.ctx.bind)}{'' if port == 554 else f':{port}'}{path}"]
 
     def clients(self) -> int | None:
-        return self.server.clients if self.server is not None else None
+        return self.server.clients_for(self.path) if self.server is not None else None
 
 
 class RtspH264Module(RtspMp2tModule):
     """Built-in RTSP server, video only as H.264 over RTP (RFC 6184). No metadata: for software that
-    accepts only plain H.264 RTSP streams (like most IP cameras deliver)."""
+    accepts only plain H.264 RTSP streams (like most IP cameras deliver). Shares the RTSP server (and
+    port 554) with ``rtsp_mp2t`` under its own path."""
 
     name = "rtsp_h264"
     title = "RTSP (nur H.264-Video)"
     carries = "nur Video"
-    DEFAULTS = {"enabled": False, "port": 8554, "path": "/drone"}
+    DEFAULTS = {"enabled": True, "port": 554, "path": "/drone-h264"}
     media = "h264"
 
 
@@ -71,7 +114,7 @@ class UdpTsKlvModule(OutputModule):
     name = "udp_ts_klv"
     title = "UDP (MPEG-TS mit KLV)"
     carries = "Video + KLV"
-    DEFAULTS = {"enabled": False, "target": "127.0.0.1:5000", "ttl": 1, "pkt_size": 7 * TS_PACKET_SIZE}
+    DEFAULTS = {"enabled": False, "target": "127.0.0.1:12345", "ttl": 1, "pkt_size": 7 * TS_PACKET_SIZE}
     wants_ts = True
 
     def __init__(self, options, ctx: ModuleContext) -> None:
@@ -249,7 +292,7 @@ class RtmpVideoModule(OutputModule):
     name = "rtmp_video"
     title = "RTMP (nur Video)"
     carries = "nur Video"
-    DEFAULTS = {"enabled": False, "mode": "listen", "port": 1935, "app": "live", "stream": "drone", "url": ""}
+    DEFAULTS = {"enabled": True, "mode": "listen", "port": 1935, "app": "live", "stream": "drone", "url": ""}
     wants_ts = True
 
     def __init__(self, options, ctx: ModuleContext) -> None:
@@ -340,7 +383,9 @@ class RtmpVideoModule(OutputModule):
     def stop(self) -> None:
         self._stopping.set()
         if self._sock is not None:
-            self._sock.close()
+            from ..rtsp import close_listener
+
+            close_listener(self._sock)
             self._sock = None
         with self._lock:
             viewers = list(self._viewers)

@@ -12,6 +12,8 @@ from dronesim.modules import MODULES
 from dronesim.selftest import (Check, ModuleResult, SelftestReport, _is_loopback_target, render_report,
                                run_selftest, self_command)
 
+from cfgutil import isolated
+
 SMALL = ["--width", "320", "--height", "180", "--texture-size", "512", "--threads", "2"]
 
 
@@ -92,7 +94,7 @@ def test_selftest_cli_errors(tmp_path, capsys):
     assert main(["selftest", "--only", "telepathy"]) == 2
     assert "Unbekannte Ausgabe" in capsys.readouterr().err
     cfg = tmp_path / "c.toml"
-    cfg.write_text("[outputs.rtsp_mp2t]\nenabled = false\n")
+    cfg.write_text(isolated("[outputs.rtsp_mp2t]\nenabled = false\n"))
     assert main(["selftest", "-c", str(cfg)]) == 1
     assert "Keine Ausgabe aktiviert" in capsys.readouterr().err
 
@@ -150,11 +152,9 @@ def test_selftest_json_output(tmp_path):
     import json
 
     cfg = tmp_path / "c.toml"
-    cfg.write_text(textwrap.dedent("""
+    cfg.write_text(isolated("""
         [source]
         scenario = "orbit"
-        [outputs.rtsp_mp2t]
-        enabled = false
         [outputs.json_udp]
         enabled = true
     """))

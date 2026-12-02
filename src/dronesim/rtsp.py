@@ -55,13 +55,30 @@ def local_ip() -> str | None:
         return None
 
 
+def close_listener(sock: socket.socket) -> None:
+    """Close a listening socket so that a thread blocked in accept() wakes up.
+
+    On Linux close() alone does not interrupt a blocked accept(); the socket would keep accepting.
+    """
+    try:
+        sock.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass
+    try:
+        sock.close()
+    except OSError:
+        pass
+
+
 class _Session:
     """One playing RTP stream towards one client."""
 
     def __init__(self, conn: "_Connection", *, transport: str, channel: int = 0,
-                 udp_dest: tuple | None = None, udp_socks: tuple | None = None, max_queue: int = 4096) -> None:
+                 udp_dest: tuple | None = None, udp_socks: tuple | None = None, max_queue: int = 4096,
+                 mount: "_Mount | None" = None) -> None:
         self.id = secrets.token_hex(8)
         self.conn = conn
+        self.mount = mount if mount is not None else conn.server.first_mount
         self.transport = transport
         self.channel = channel
         self.udp_dest = udp_dest
@@ -91,7 +108,7 @@ class _Session:
     def offer(self, payload: bytes, rtp_time: int, marker: bool = False) -> None:
         if not (self.playing and self.alive):
             return
-        pt = self.conn.server.media.payload_type | (0x80 if marker else 0)
+        pt = self.mount.media.payload_type | (0x80 if marker else 0)
         header = struct.pack("!BBHII", 0x80, pt, self.seq, rtp_time & 0xFFFFFFFF, self.ssrc)
         self.seq = (self.seq + 1) & 0xFFFF
         try:
@@ -235,7 +252,8 @@ class _Connection(threading.Thread):
         if method in ("ANNOUNCE", "RECORD"):
             self._respond(405, cseq, {"Allow": PUBLIC_METHODS})
             return
-        if not self.server.matches(url):
+        self._mount = self.server.mount_for(url)
+        if self._mount is None:
             self._respond(404, cseq)
             return
         handler = {
@@ -261,14 +279,14 @@ class _Connection(threading.Thread):
             "v=0\r\n"
             f"o=- {self.server.sdp_id} 1 IN IP4 {local}\r\n"
             f"s={self.server.session_name}\r\n"
-            f"i={self.server.media.info}\r\n"
+            f"i={self._mount.media.info}\r\n"
             "c=IN IP4 0.0.0.0\r\n"
             "t=0 0\r\n"
             "a=tool:dronesim\r\n"
             "a=type:broadcast\r\n"
             "a=control:*\r\n"
             "a=range:npt=0-\r\n"
-            + self.server.media.sdp_media()
+            + self._mount.media.sdp_media()
             + "a=control:trackID=0\r\n"
         ).encode()
         base = url.split("?")[0].rstrip("/") + "/"
@@ -288,7 +306,8 @@ class _Connection(threading.Thread):
                 continue
             if proto == "RTP/AVP/TCP" and "interleaved" in kv:
                 channel = int(kv["interleaved"].split("-")[0])
-                session = _Session(self, transport="tcp", channel=channel, max_queue=self.server.max_queue)
+                session = _Session(self, transport="tcp", channel=channel, max_queue=self.server.max_queue,
+                                   mount=self._mount)
                 reply = f"RTP/AVP/TCP;unicast;interleaved={channel}-{channel + 1};ssrc={session.ssrc:08X}"
                 break
             if proto in ("RTP/AVP", "RTP/AVP/UDP") and "client_port" in kv:
@@ -296,7 +315,7 @@ class _Connection(threading.Thread):
                 rtp_port = int(ports[0])
                 socks = self._udp_pair()
                 session = _Session(self, transport="udp", udp_dest=(self.peer, rtp_port), udp_socks=socks,
-                                   max_queue=self.server.max_queue)
+                                   max_queue=self.server.max_queue, mount=self._mount)
                 sp = socks[0].getsockname()[1]
                 reply = (f"RTP/AVP;unicast;client_port={rtp_port}-{int(ports[-1]) if len(ports) > 1 else rtp_port + 1};"
                          f"server_port={sp}-{sp + 1};ssrc={session.ssrc:08X}")
@@ -329,7 +348,7 @@ class _Connection(threading.Thread):
         if session is None:
             self._respond(454, cseq)
             return
-        rtp_time = self.server.rtp_time()
+        rtp_time = session.mount.media.rtp_time(self.server)
         track = url.split("?")[0].rstrip("/")
         if not track.endswith("trackID=0"):
             track += "/trackID=0"
@@ -495,15 +514,34 @@ class H264Media:
 MEDIA_TYPES = {"mp2t": Mp2tMedia, "h264": H264Media}
 
 
+def _norm_path(path: str) -> str:
+    return "/" + path.strip("/") if path.strip("/") else ""
+
+
+class _Mount:
+    """One stream path of the server (e.g. /drone as MP2T, /drone-h264 as H.264)."""
+
+    def __init__(self, path: str, media: str) -> None:
+        if media not in MEDIA_TYPES:
+            raise ValueError(f"unbekanntes RTSP-Format {media!r} ({', '.join(MEDIA_TYPES)})")
+        self.path = _norm_path(path)
+        self.media_name = media
+        self.media = MEDIA_TYPES[media]()
+
+
 class RtspServer:
-    """Serve a live MPEG-TS byte stream to RTSP clients (as MP2T, or video only as H.264)."""
+    """Serve a live MPEG-TS byte stream to RTSP clients (as MP2T, or video only as H.264).
+
+    One server can serve several paths on the same port (``add_mount``), e.g. ``/drone`` with
+    video + KLV and ``/drone-h264`` with video only.
+    """
 
     def __init__(self, host: str = "0.0.0.0", port: int = 554, path: str = "/drone", *,
                  session_name: str = "DroneSim", max_queue: int = 4096,
                  log: Callable[[str], None] | None = None, media: str = "mp2t") -> None:
         self.host = host
         self.port = port
-        self.path = "/" + path.strip("/") if path.strip("/") else ""
+        self.mounts: dict[str, _Mount] = {}
         self.session_name = session_name
         self.max_queue = max_queue
         self.log = log or _default_log
@@ -511,9 +549,7 @@ class RtspServer:
         self._sessions: list[_Session] = []
         self._conns: list[_Connection] = []
         self._lock = threading.Lock()
-        if media not in MEDIA_TYPES:
-            raise ValueError(f"unbekanntes RTSP-Format {media!r} ({', '.join(MEDIA_TYPES)})")
-        self.media = MEDIA_TYPES[media]()
+        self.add_mount(path, media)
         self._rtp_offset = random.getrandbits(32)
         self._sock: socket.socket | None = None
         self._thread: threading.Thread | None = None
@@ -559,10 +595,7 @@ class RtspServer:
 
     def close(self) -> None:
         if self._sock is not None:
-            try:
-                self._sock.close()
-            except OSError:
-                pass
+            close_listener(self._sock)
             self._sock = None
         with self._lock:
             conns = list(self._conns)
@@ -582,6 +615,46 @@ class RtspServer:
                 self._conns = [x for x in self._conns if x.is_alive()] + [c]
             c.start()
 
+    # -- mounts ----------------------------------------------------------------
+
+    def add_mount(self, path: str, media: str = "mp2t") -> "_Mount":
+        mount = _Mount(path, media)
+        with self._lock:
+            if mount.path in self.mounts:
+                raise ValueError(f"RTSP-Pfad {mount.path or '/'} ist auf Port {self.port} schon belegt")
+            self.mounts[mount.path] = mount
+        return mount
+
+    def remove_mount(self, path: str) -> None:
+        path = _norm_path(path)
+        with self._lock:
+            mount = self.mounts.pop(path, None)
+            sessions = [s for s in self._sessions if s.mount is mount]
+        for s in sessions:
+            s.stop()
+            self._remove(s)
+
+    @property
+    def first_mount(self) -> "_Mount":
+        return next(iter(self.mounts.values()))
+
+    @property
+    def path(self) -> str:
+        return self.first_mount.path
+
+    @property
+    def media(self):
+        return self.first_mount.media
+
+    def mount_for(self, url: str) -> "_Mount | None":
+        if url == "*":
+            return self.first_mount
+        path = urlsplit(url).path.rstrip("/")
+        if path.endswith("/trackID=0"):
+            path = path[: -len("/trackID=0")]
+        with self._lock:
+            return self.mounts.get(path) or self.mounts.get("")
+
     # -- sessions --------------------------------------------------------------
 
     def _add(self, s: _Session) -> None:
@@ -598,30 +671,33 @@ class RtspServer:
         with self._lock:
             return sum(1 for s in self._sessions if s.playing)
 
+    def clients_for(self, path: str) -> int:
+        path = _norm_path(path)
+        with self._lock:
+            return sum(1 for s in self._sessions if s.playing and s.mount.path == path)
+
     def matches(self, url: str) -> bool:
-        if url == "*":
-            return True
-        path = urlsplit(url).path.rstrip("/")
-        if path.endswith("/trackID=0"):
-            path = path[: -len("/trackID=0")]
-        return not self.path or path == self.path
+        return self.mount_for(url) is not None
 
     def clock_rtp_time(self) -> int:
         return (int(time.monotonic() * 90_000) + self._rtp_offset) & 0xFFFFFFFF
 
-    def rtp_time(self) -> int:
-        return self.media.rtp_time(self)
+    def rtp_time(self, path: str | None = None) -> int:
+        mount = self.first_mount if path is None else self.mounts[_norm_path(path)]
+        return mount.media.rtp_time(self)
 
-    def url(self, host: str | None = None) -> str:
+    def url(self, host: str | None = None, path: str | None = None) -> str:
         if host is None:
             host = "127.0.0.1" if self.host in ("0.0.0.0", "", "::") else self.host
         port = "" if self.port == 554 else f":{self.port}"  # 554 is the RTSP default port
-        return f"rtsp://{host}{port}{self.path}"
+        return f"rtsp://{host}{port}{self.path if path is None else _norm_path(path)}"
 
     # -- data ------------------------------------------------------------------
 
-    def broadcast(self, data: bytes) -> None:
-        """Feed transport stream bytes (whole 188-byte packets, H.264 + KLV)."""
+    def broadcast(self, data: bytes, path: str | None = None) -> None:
+        """Feed transport stream bytes (whole 188-byte packets, H.264 + KLV) to one path or all paths."""
         with self._lock:
-            sessions = [s for s in self._sessions if s.playing]
-        self.media.broadcast(self, data, sessions)
+            mounts = list(self.mounts.values()) if path is None else [self.mounts[_norm_path(path)]]
+            playing = [s for s in self._sessions if s.playing]
+        for mount in mounts:
+            mount.media.broadcast(self, data, [s for s in playing if s.mount is mount])

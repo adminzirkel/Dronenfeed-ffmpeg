@@ -16,6 +16,7 @@ from dronesim.modules.base import ModuleContext
 from dronesim.mpegts import _pes, encode_timestamp, packetize, psi_section
 from dronesim.rtsp import RtspServer, packetize_h264, split_annexb
 
+from cfgutil import isolated
 from test_rtsp import Client
 
 SMALL = ["--width", "320", "--height", "180", "--texture-size", "512", "--threads", "2"]
@@ -136,20 +137,18 @@ def test_rtsp_rejects_unknown_media():
 def test_rtsp_h264_module_address():
     cfg = BridgeConfig.default()
     mod = build_modules(cfg, ModuleContext(bind="10.0.0.5"), ["rtsp_h264"])[0]
-    assert mod.addresses() == ["rtsp://10.0.0.5:8554/drone"]
-    assert mod.carries == "nur Video" and not MODULES["rtsp_h264"].DEFAULTS["enabled"]
+    assert mod.addresses() == ["rtsp://10.0.0.5/drone-h264"]
+    assert mod.carries == "nur Video" and MODULES["rtsp_h264"].DEFAULTS["port"] == 554
 
 
 def _config(tmp_path, body):
     cfg = tmp_path / "c.toml"
-    cfg.write_text(textwrap.dedent("""
+    cfg.write_text(isolated(textwrap.dedent("""
         [source]
         scenario = "orbit"
         [network]
         bind = "127.0.0.1"
-        [outputs.rtsp_mp2t]
-        enabled = false
-    """) + textwrap.dedent(body))
+    """) + textwrap.dedent(body)))
     return cfg
 
 
@@ -166,7 +165,7 @@ def test_rtsp_h264_with_ffmpeg(tmp_path, transport):
                             stderr=subprocess.PIPE, text=True)
     try:
         assert wait_port(port)
-        url = f"rtsp://127.0.0.1:{port}/drone"
+        url = f"rtsp://127.0.0.1:{port}/drone-h264"
         probe = subprocess.run(["ffprobe", "-v", "error", "-rtsp_transport", transport, "-show_entries",
                                 "stream=codec_type,codec_name,width", "-of", "csv=p=0", url],
                                capture_output=True, text=True, timeout=20)
@@ -452,3 +451,36 @@ def test_run_with_cot_only_needs_no_video(tmp_path):
     assert proc.returncode == 0, err
     drones = [e for e in _parse(docs) if e.get("type") == "a-f-A-M-F-Q"]
     assert 8 <= len(drones) <= 16
+
+
+def test_rtsp_outputs_share_one_port():
+    port = free_port()
+    cfg = BridgeConfig.default()
+    for name in ("rtsp_mp2t", "rtsp_h264"):
+        cfg.outputs[name]["port"] = port
+    ctx = ModuleContext(bind="127.0.0.1", log=lambda m: None)
+    mp2t, h264 = build_modules(cfg, ctx, ["rtsp_mp2t", "rtsp_h264"])
+    mp2t.start()
+    h264.start()
+    try:
+        assert mp2t.server is h264.server, "one server, two paths"
+        assert mp2t.addresses() == [f"rtsp://127.0.0.1:{port}/drone"]
+        assert h264.addresses() == [f"rtsp://127.0.0.1:{port}/drone-h264"]
+        c = Client(port)
+        assert "MP2T" in c.request("DESCRIBE", f"rtsp://127.0.0.1:{port}/drone", {"Accept": "application/sdp"})[2]
+        sdp = c.request("DESCRIBE", f"rtsp://127.0.0.1:{port}/drone-h264", {"Accept": "application/sdp"})[2]
+        assert "H264/90000" in sdp and "MP2T" not in sdp
+        assert c.request("DESCRIBE", f"rtsp://127.0.0.1:{port}/sonstwas")[0] == 404
+        c.close()
+        dup = build_modules(cfg, ctx, ["rtsp_mp2t"])[0]
+        with pytest.raises(ValueError, match="schon von einer anderen RTSP-Ausgabe"):
+            dup.start()
+        mp2t.stop()  # the other path keeps running
+        c = Client(port)
+        assert c.request("DESCRIBE", f"rtsp://127.0.0.1:{port}/drone-h264", {"Accept": "application/sdp"})[0] == 200
+        assert c.request("DESCRIBE", f"rtsp://127.0.0.1:{port}/drone")[0] == 404
+        c.close()
+    finally:
+        mp2t.stop()
+        h264.stop()
+    assert not wait_port(port, 0.5), "port closed after the last RTSP output stopped"

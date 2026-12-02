@@ -12,7 +12,9 @@ from dronesim import cli
 from dronesim.config import BridgeConfig, project_root
 from dronesim.gui import (RESOLUTIONS, FeedController, SelftestController, fallback_rtsp_port, format_status,
                           output_rows, parse_resolution, preview_target, resolution_label, scenario_choices,
-                          short_detail, status_view)
+                          needs_target, rtsp_port_changes, short_detail, status_view)
+
+from cfgutil import isolated
 from dronesim.modules import MODULES
 
 SMALL = ["--texture-size", "512", "--threads", "2", "--width", "320", "--height", "180"]
@@ -26,7 +28,7 @@ def free_port():
 
 def test_choices_and_resolutions():
     names = [n for n, _ in scenario_choices()]
-    assert names[0] == "havelberg" and "orbit" in names
+    assert names[0] == "orbit" and names[-1] == "havelberg"
     assert resolution_label(1280, 720) == "1280 x 720 (HD)" and resolution_label(800, 600) == "800 x 600"
     assert parse_resolution("960 x 540 (schonend)") == (960, 540) and parse_resolution("800 x 600") == (800, 600)
     assert all(parse_resolution(label) == size for label, size in RESOLUTIONS.items())
@@ -105,12 +107,21 @@ def test_preview_target_and_fallback_port():
     cfg = BridgeConfig.default()
     assert preview_target(cfg) == ("rtsp://127.0.0.1:554/drone", ["-rtsp_transport", "tcp"])
     cfg.outputs["rtsp_mp2t"]["enabled"] = False
+    assert preview_target(cfg)[0] == "rtsp://127.0.0.1:554/drone-h264"
+    cfg.outputs["rtsp_h264"]["enabled"] = False
+    cfg.outputs["rtmp_video"]["enabled"] = False
     assert preview_target(cfg) is None
     cfg.outputs["rtmp_video"]["enabled"] = True
     assert preview_target(cfg)[0] == "rtmp://127.0.0.1:1935/live/drone"
     assert fallback_rtsp_port(cfg) == 8554
-    cfg.outputs["rtsp_h264"]["enabled"] = True
+    cfg.outputs["srt"]["port"] = 8554
     assert fallback_rtsp_port(cfg) == 8555
+    assert rtsp_port_changes(cfg, 554, 8555) == {"outputs.rtsp_mp2t": {"port": 8555},
+                                                 "outputs.rtsp_h264": {"port": 8555}}
+    assert not needs_target(cfg, "rtsp_mp2t") and needs_target(cfg, "udp_ts_klv")
+    cfg.outputs["udp_ts_klv"]["target"] = "192.168.1.20:12345"
+    assert not needs_target(cfg, "udp_ts_klv")
+    assert needs_target(cfg, "cot")  # CoT over UDP to 127.0.0.1
 
 
 def test_feed_command_and_status_lines(tmp_path):
@@ -132,7 +143,7 @@ def test_feed_command_and_status_lines(tmp_path):
 
 def _config(tmp_path, body):
     path = tmp_path / "config.toml"
-    path.write_text(textwrap.dedent(body))
+    path.write_text(isolated(body))
     return path
 
 
@@ -248,6 +259,12 @@ def test_window_builds_and_works(tmp_path):
         assert app.head_pill.text == "GESTOPPT" and app.run_btn["text"] == "Start"
         app.cards["cot"]["toggle"].invoke()
         assert BridgeConfig.load(path).outputs["cot"]["enabled"]
+        root.update()
+        assert app.dialog is not None and app.dialog.name == "cot", "switching on asks for the SitaWare IP"
+        app.dialog.close()
+        app.cards["rtsp_mp2t"]["toggle"].invoke()
+        app.cards["rtsp_mp2t"]["toggle"].invoke()
+        assert app.dialog is None, "RTSP needs no target"
         assert "# Cursor on Target" in path.read_text(encoding="utf-8"), "comments must survive"
 
         # navigation and help

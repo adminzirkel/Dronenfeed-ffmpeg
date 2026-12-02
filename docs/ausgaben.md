@@ -52,13 +52,18 @@ Ausgabe annimmt, zeigt erst Teil 2 des Ergebnisblatts.
 | Name | Transport | Inhalt | Standard-Adresse | Richtung |
 |---|---|---|---|---|
 | `rtsp_mp2t` | RTSP, MPEG-TS über RTP | Video + KLV (MISB ST 0601) | `rtsp://<IP>/drone` (Port 554) | Gegenstelle holt ab |
-| `rtsp_h264` | RTSP, H.264 über RTP (RFC 6184) | nur Video | `rtsp://<IP>:8554/drone` | Gegenstelle holt ab |
-| `udp_ts_klv` | UDP, MPEG-TS | Video + KLV | `udp://<Ziel>:5000` | wir senden |
-| `srt` | SRT, MPEG-TS | Video + KLV | `srt://<IP>:9000` | Gegenstelle holt ab (oder `caller`) |
+| `rtsp_h264` | RTSP, H.264 über RTP (RFC 6184) | nur Video | `rtsp://<IP>/drone-h264` (Port 554) | Gegenstelle holt ab |
 | `rtmp_video` | RTMP (FLV) | nur Video | `rtmp://<IP>/live/drone` (Port 1935) | Gegenstelle holt ab (oder `push`) |
+| `udp_ts_klv` | UDP, MPEG-TS | Video + KLV | `udp://<Ziel>:12345` | wir senden (UDP-Feed-Driver) |
 | `cot` | Cursor on Target (XML) über UDP/TCP | Position, Kamerarichtung, Sichtfeld | `udp://<Ziel>:6969` | wir senden (oder `tcp_listen`) |
+| `srt` | SRT, MPEG-TS | Video + KLV | `srt://<IP>:9000` | Gegenstelle holt ab (oder `caller`) |
 | `json_udp` | UDP, JSON | Telemetrie inkl. Sichtkegel (GeoJSON) | `udp://<Ziel>:6000` | wir senden |
 | `klv_udp` | UDP, rohe KLV-Pakete | Telemetrie (ST 0601) | `udp://<Ziel>:6001` | wir senden |
+
+SitaWare HQ nimmt laut Rückmeldung Feeds per **RTSP** (Port 554), **RTMP** (Port 1935) und
+**UDP-Feed-Driver** (Port 12345) an. Diese vier Ausgaben sind die Kandidaten für den Test; die
+übrigen stehen in der Anwendung eingeklappt unter „Weitere Ausgaben“. Standardmäßig aktiv: beide
+RTSP-Wege und RTMP. UDP wird erst eingeschaltet, wenn die IP des SitaWare-Rechners eingetragen ist.
 
 `<IP>` ist die Adresse dieses Rechners. Mit `bind = "0.0.0.0"` (Abschnitt `[network]`) sind die
 Server auf allen Netzwerkschnittstellen erreichbar. `<Ziel>` ist der Rechner, auf dem SitaWare HQ
@@ -86,11 +91,14 @@ Dafür gibt es `rtsp_h264`.
 ### `udp_ts_klv` – MPEG-TS per UDP
 
 Klassischer STANAG-4609-Weg: Der Transportstrom geht per UDP an einen Empfänger (Unicast) oder an
-eine Multicast-Gruppe (z. B. `239.1.1.1:5000`, `ttl` für Router-Sprünge).
+eine Multicast-Gruppe (z. B. `239.1.1.1:12345`, `ttl` für Router-Sprünge). Gedacht für den
+UDP-Feed-Driver von SitaWare HQ auf Port 12345. Als Ziel die IP des SitaWare-Rechners eintragen
+(Anwendung: Zahnrad bei „UDP“). Welches Format der Feed-Driver genau erwartet, klärt der Test
+(`offene-punkte.md` Nr. 7).
 
 ```
-ffplay udp://@:5000            # auf dem Empfänger
-ffplay udp://239.1.1.1:5000    # Multicast
+ffplay udp://@:12345            # auf dem Empfänger
+ffplay udp://239.1.1.1:12345    # Multicast
 ```
 
 ### `srt` – MPEG-TS über SRT
@@ -108,12 +116,13 @@ ffplay "srt://<IP>:9000?mode=caller"
 ### `rtsp_h264` – RTSP mit H.264 (wie eine IP-Kamera)
 
 Derselbe eingebaute RTSP-Server, aber nur das Video als H.264 über RTP (RFC 6184,
-packetization-mode 1, SPS/PPS im SDP). **Keine Metadaten.** Standardport 8554, damit er neben
-`rtsp_mp2t` (554) laufen kann.
+packetization-mode 1, SPS/PPS im SDP). **Keine Metadaten.** Gleicher Port 554 wie `rtsp_mp2t`,
+eigener Pfad `/drone-h264`: Beide RTSP-Ausgaben teilen sich einen Server und können gleichzeitig
+abgerufen werden.
 
 ```
-ffplay -rtsp_transport tcp rtsp://<IP>:8554/drone
-vlc rtsp://<IP>:8554/drone
+ffplay -rtsp_transport tcp rtsp://<IP>/drone-h264
+vlc rtsp://<IP>/drone-h264
 ```
 
 ### `rtmp_video` – RTMP
@@ -181,12 +190,12 @@ README unter „Telemetrie ohne Videodekodierung“.
 
 | Ausgabe | Port | Protokoll | Firewall-Freigabe auf diesem Rechner |
 |---|---|---|---|
-| `rtsp_mp2t` | 554 | TCP (RTSP) + UDP (RTP, wenn der Client UDP wählt) | eingehend |
-| `rtsp_h264` | 8554 | TCP + UDP | eingehend |
+| `rtsp_mp2t`, `rtsp_h264` | 554 | TCP (RTSP) + UDP (RTP, wenn der Client UDP wählt) | eingehend |
 | `srt` (listener) | 9000 | UDP | eingehend |
 | `rtmp_video` (listen) | 1935 | TCP | eingehend |
 | `cot` (tcp_listen) | 8087 | TCP | eingehend |
-| `udp_ts_klv`, `cot` (udp), `json_udp`, `klv_udp` | Ziel-Port | UDP | ausgehend; auf dem **Empfänger** eingehend |
+| `udp_ts_klv` | 12345 (Ziel) | UDP | ausgehend; auf dem **SitaWare-Rechner** eingehend |
+| `cot` (udp), `json_udp`, `klv_udp` | Ziel-Port | UDP | ausgehend; auf dem **Empfänger** eingehend |
 
 RTSP über TCP (`-rtsp_transport tcp`) braucht nur den einen TCP-Port. Bei RTSP über UDP nutzt
 der Server pro Client zwei zufällige UDP-Ports.

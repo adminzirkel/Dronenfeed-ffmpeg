@@ -25,6 +25,17 @@ Nutzer) und die Rückmeldung, welche Ausgaben SitaWare HQ annimmt (`offene-punkt
 Hinweis: Die Anwendung speichert ihre Einstellungen jetzt in `config.toml`. Die alte Datei `gui.json`
 (Version 0.2.0) wird nicht mehr gelesen; Szenario, Auflösung und Port bei Bedarf einmal neu wählen.
 
+## Entscheidungen nach den Antworten des Nutzers (2. Dezember 2026)
+
+- SitaWare HQ nimmt Feeds per RTSP (554), RTMP (1935) und UDP-Feed-Driver (12345) an. Diese vier
+  Ausgaben stehen vorn und sind (bis auf UDP, das eine Ziel-IP braucht) standardmäßig aktiv. CoT,
+  SRT, JSON und KLV bleiben verfügbar, eingeklappt; Entfernen erst nach Rückfrage (Phase 5).
+- Beide RTSP-Varianten über Port 554 (ein Server, Pfade `/drone` und `/drone-h264`), weil nur 554
+  freigegeben ist.
+- Ein einzelner Stream-Rechner (Windows 11 oder Linux). Drohnen: zuerst DJI Mini. Keine Geodaten:
+  Standardszenario `orbit`; der Geodaten-Zwischenspeicher entfällt im Offline-Paket.
+- Offene Punkte dazu: `offene-punkte.md` (Nr. 7, 11, 13–17).
+
 ## Zwischenschritt: Oberfläche überarbeitet (auf Wunsch des Nutzers)
 
 Anwendung im Stil von Führungsinformationssystemen: Kopfleiste mit Zustand und Start/Stopp,

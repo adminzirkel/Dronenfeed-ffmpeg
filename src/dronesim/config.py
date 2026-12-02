@@ -25,7 +25,7 @@ class ConfigError(ValueError):
 @dataclass
 class SourceConfig:
     type: str = "sim"  # Phase 3+: replay, dji_cloud, ...
-    scenario: str = "havelberg"
+    scenario: str = "orbit"  # synthetic landscape: no geodata needed (offline)
 
 
 @dataclass
